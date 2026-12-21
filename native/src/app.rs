@@ -12,8 +12,6 @@ pub struct Input {
     pub down: bool,
     pub left: bool,
     pub right: bool,
-    pub confirm: bool,
-    pub back: bool,
     pub toggle_diagnostics: bool,
 }
 
@@ -115,5 +113,79 @@ impl App {
         if input.right {
             self.selected_chat = (self.selected_chat + 10).min(self.chat_count.saturating_sub(1));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{App, Input, Screen};
+
+    #[test]
+    fn navigation_moves_one_chat_and_ten_chats() {
+        let mut app = App::new();
+
+        app.update(Input {
+            down: true,
+            ..Input::default()
+        });
+        assert_eq!(app.selected_chat, 1);
+
+        app.update(Input {
+            right: true,
+            ..Input::default()
+        });
+        assert_eq!(app.selected_chat, 11);
+
+        app.update(Input {
+            left: true,
+            ..Input::default()
+        });
+        assert_eq!(app.selected_chat, 1);
+    }
+
+    #[test]
+    fn navigation_does_not_move_outside_list_bounds() {
+        let mut app = App::new();
+
+        app.update(Input {
+            up: true,
+            ..Input::default()
+        });
+        assert_eq!(app.selected_chat, 0);
+
+        app.selected_chat = 499;
+        app.update(Input {
+            down: true,
+            ..Input::default()
+        });
+        assert_eq!(app.selected_chat, 499);
+
+        app.update(Input {
+            right: true,
+            ..Input::default()
+        });
+        assert_eq!(app.selected_chat, 499);
+    }
+
+    #[test]
+    fn diagnostics_screen_disables_chat_navigation() {
+        let mut app = App::new();
+        app.update(Input {
+            toggle_diagnostics: true,
+            ..Input::default()
+        });
+        assert_eq!(app.screen, Screen::Diagnostics);
+
+        app.update(Input {
+            down: true,
+            ..Input::default()
+        });
+        assert_eq!(app.selected_chat, 0);
+
+        app.update(Input {
+            toggle_diagnostics: true,
+            ..Input::default()
+        });
+        assert_eq!(app.screen, Screen::Chats);
     }
 }
