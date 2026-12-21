@@ -23,7 +23,10 @@ fn draw_header(title: &str, subtitle: &str) {
 }
 
 fn draw_chat_stress_screen(app: &App) {
-    draw_header("TGmuOS Native", "Rust + Macroquad prototype  |  F3: diagnostics");
+    draw_header(
+        "TGmuOS Native",
+        "Rust + Macroquad prototype  |  F3: diagnostics",
+    );
 
     let row_height = 54.0;
     let visible_rows = 7usize;
@@ -35,7 +38,13 @@ fn draw_chat_stress_screen(app: &App) {
         let selected = index == app.selected_chat;
 
         if selected {
-            draw_rectangle(12.0, y - 5.0, 616.0, 48.0, Color::new(0.13, 0.24, 0.32, 1.0));
+            draw_rectangle(
+                12.0,
+                y - 5.0,
+                616.0,
+                48.0,
+                Color::new(0.13, 0.24, 0.32, 1.0),
+            );
             draw_rectangle(12.0, y - 5.0, 3.0, 48.0, ACCENT);
         }
 
@@ -43,14 +52,30 @@ fn draw_chat_stress_screen(app: &App) {
         let initials = format!("{:02}", (index + 1) % 100);
         draw_text(&initials, 26.0, y + 22.0, 13.0, WHITE);
 
-        draw_text(&format!("Test chat #{:03}", index + 1), 66.0, y + 13.0, 17.0, WHITE);
-        draw_text("Synthetic preview message for scrolling benchmark", 66.0, y + 33.0, 12.0, MUTED);
+        draw_text(
+            &format!("Test chat #{:03}", index + 1),
+            66.0,
+            y + 13.0,
+            17.0,
+            WHITE,
+        );
+        draw_text(
+            "Synthetic preview message for scrolling benchmark",
+            66.0,
+            y + 33.0,
+            12.0,
+            MUTED,
+        );
         draw_text("12:34", 565.0, y + 13.0, 12.0, MUTED);
     }
 
     draw_rectangle(0.0, 448.0, 640.0, 32.0, PANEL);
     draw_text(
-        &format!("Chat {}/{}  |  Arrows/WASD: navigate  |  F3: metrics", app.selected_chat + 1, app.chat_count),
+        &format!(
+            "Chat {}/{}  |  Arrows/WASD: navigate  |  F3: metrics",
+            app.selected_chat + 1,
+            app.chat_count
+        ),
         16.0,
         469.0,
         13.0,
