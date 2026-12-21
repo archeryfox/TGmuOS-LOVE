@@ -1,0 +1,44 @@
+name: Rust prototype checks
+
+on:
+  push:
+    branches: [rust-native-prototype]
+    paths:
+      - "native/**"
+      - ".github/workflows/rust-native.yml"
+  pull_request:
+    paths:
+      - "native/**"
+      - ".github/workflows/rust-native.yml"
+  workflow_dispatch:
+
+jobs:
+  host-check:
+    name: Host compile check
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: native
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+      - name: Compile check
+        run: cargo check --locked=false
+
+  aarch64-check:
+    name: AArch64 compile check
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: native
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-unknown-linux-gnu
+      - name: Compile check
+        run: cargo check --target aarch64-unknown-linux-gnu
