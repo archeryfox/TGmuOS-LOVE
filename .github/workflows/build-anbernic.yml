@@ -1,0 +1,51 @@
+name: Build Anbernic AArch64 prototype
+
+on:
+  push:
+    branches: [rust-native-prototype]
+    paths:
+      - "native/**"
+      - ".github/workflows/build-anbernic.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-aarch64:
+    name: Build Linux AArch64 binary
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-unknown-linux-gnu
+      - name: Install cross
+        uses: taiki-e/install-action@cross
+      - name: Build release binary
+        working-directory: native
+        run: cross build --release --target aarch64-unknown-linux-gnu
+      - name: Prepare bundle
+        run: |
+          mkdir -p dist
+          cp native/target/aarch64-unknown-linux-gnu/release/tgmuos-native dist/tgmuos-native
+          cp native/README.md dist/README.txt
+          cat > dist/RUN_ON_MUOS.txt <<'EOF'
+          Experimental TGmuOS Native prototype
+          
+          1. Copy tgmuos-native to the Anbernic device.
+          2. Open a terminal/SSH session in muOS.
+          3. Make it executable: chmod +x ./tgmuos-native
+          4. Try launching it from the active graphical session: ./tgmuos-native
+          
+          This is an AArch64 GNU/Linux build, not a confirmed muOS-compatible
+          release. It may fail if the device libc, graphics backend, display
+          server, or required shared libraries differ. Do not replace your
+          existing LÖVE installation with this prototype.
+          EOF
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tgmuos-native-aarch64-experimental
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14
