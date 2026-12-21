@@ -28,7 +28,8 @@ async fn main() {
         app.update(input);
         ui::draw(&app);
 
-        app.metrics.record(get_frame_time(), get_time() - frame_started);
+        app.metrics
+            .record(get_frame_time(), get_time() - frame_started);
         next_frame().await;
     }
 }
