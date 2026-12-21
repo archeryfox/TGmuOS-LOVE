@@ -10,8 +10,6 @@ pub fn read() -> Input {
         down: is_key_pressed(KeyCode::Down) || is_key_pressed(KeyCode::S),
         left: is_key_pressed(KeyCode::Left) || is_key_pressed(KeyCode::A),
         right: is_key_pressed(KeyCode::Right) || is_key_pressed(KeyCode::D),
-        confirm: is_key_pressed(KeyCode::Enter) || is_key_pressed(KeyCode::Space),
-        back: is_key_pressed(KeyCode::Escape) || is_key_pressed(KeyCode::Backspace),
         toggle_diagnostics: is_key_pressed(KeyCode::F3),
     }
 }
