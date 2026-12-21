@@ -27,7 +27,7 @@ jobs:
       - name: Check formatting
         run: cargo fmt --all -- --check
       - name: Compile check
-        run: cargo check --locked=false
+        run: cargo check
 
   aarch64-check:
     name: AArch64 compile check
