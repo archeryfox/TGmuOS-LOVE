@@ -1,6 +1,6 @@
 # План миграции TGmuOS-LOVE на Rust
 
-> Статус: планирование. Эта ветка предназначена для нативного Rust-прототипа. Текущая LÖVE-версия и ветка main остаются рабочим эталоном и fallback.
+> Статус: разработка прототипа. Эта ветка предназначена для нативного Rust-прототипа. Текущая LÖVE-версия и ветка main остаются рабочим эталоном и fallback.
 >
 > Цель: проверить возможность создания производительного Telegram-клиента для Anbernic/muOS с нативным Rust UI, сохранив TDLib, пользовательские данные и функциональность приложения.
 
@@ -14,13 +14,13 @@
 6. Держать UI независимым от TDLib и конкретного графического движка.
 7. Сохранять текущую LÖVE-версию как эталон поведения до достижения функционального паритета.
 
-## 2. Предварительный выбор технологий
+## 2. Выбор технологий
 
 | Область | Предварительный выбор | Комментарий |
 |---|---|---|
 | Язык | Rust stable | Основной язык приложения |
-| 2D-графика | Macroquad / Miniquad | Первый кандидат; подтвердить на RG35XX SP |
-| Альтернатива графике | SDL2 + Rust | Резервный вариант при проблемах с драйверами |
+| 2D-графика | Software canvas + `/dev/fb0` | Выбран после проверки: Miniquad требует X11/Wayland, которых нет в muOS runtime |
+| Ввод | Linux joystick + SDL events при необходимости | Не включать SDL video subsystem |
 | Telegram | TDLib C JSON API | Сохранить существующую нативную библиотеку |
 | JSON | serde + serde_json | Конфигурация и сообщения TDLib |
 | Ошибки | thiserror + anyhow | Типизированные ошибки на границах модулей |
@@ -30,60 +30,30 @@
 | Мультимедиа | Существующий FFmpeg/runtime, затем аудит | Сохранить рабочие форматы и вынести декодирование из UI |
 | Сборка | Cargo + cross-compilation | Целевая архитектура aarch64 Linux |
 
-Выбор Macroquad предварительный, а не окончательный. До принятия решения проверить OpenGL/OpenGL ES, fullscreen, геймпад, текстуры, шрифты и расход памяти на целевом устройстве.
+Решение о графическом backend принято после проверки на RG35XX SP: Miniquad выбирает X11, но на muOS нет X11/Wayland display. Прототип использует software canvas и fbdev; аппаратное отображение и производительность ещё проверяются.
 
 ## 3. Архитектура
 
-Предлагаемая начальная структура — один Cargo workspace с небольшими библиотечными модулями. Делить всё на отдельные crates только при появлении реальной границы ответственности.
+Native Rust-код повторяет основные FSD-границы LÖVE-проекта (`app`, `features`, `entities`, `shared`) внутри одного Cargo-пакета. Отдельные crates вводить только при появлении реальной границы ответственности.
 
 ~~~text
-tgmuos-native/
-├── Cargo.toml
-├── Cargo.lock
-├── src/
-│   ├── main.rs
-│   ├── app/
-│   │   ├── mod.rs
-│   │   ├── state.rs
-│   │   ├── event.rs
-│   │   └── navigation.rs
-│   ├── telegram/
-│   │   ├── mod.rs
-│   │   ├── ffi.rs
-│   │   ├── client.rs
-│   │   ├── worker.rs
-│   │   ├── auth.rs
-│   │   ├── chats.rs
-│   │   ├── messages.rs
-│   │   └── media.rs
-│   ├── ui/
-│   │   ├── mod.rs
-│   │   ├── screens/
-│   │   ├── components/
-│   │   ├── text/
-│   │   └── theme/
-│   ├── input/
-│   │   ├── mod.rs
-│   │   ├── gamepad.rs
-│   │   ├── keyboard.rs
-│   │   └── mapping.rs
-│   ├── media/
-│   │   ├── mod.rs
-│   │   ├── decoder.rs
-│   │   └── cache.rs
-│   └── platform/
-│       ├── mod.rs
-│       ├── muos.rs
-│       ├── filesystem.rs
-│       └── system_info.rs
-├── assets/
-├── scripts/
-│   ├── build-muos.sh
-│   └── package.sh
-└── tests/
+native/src/
+├── app/                    # Composition, routing, process and screen state
+├── entities/
+│   ├── chat/model.rs
+│   └── message/model.rs
+├── features/
+│   ├── auth/               # Authorization flow and CLI
+│   ├── chat/               # History pagination and chat-specific behavior
+│   └── shell/              # Screen composition
+└── shared/
+    ├── api/telegram/       # TDLib FFI, worker and config
+    ├── media/              # Decoding and caches
+    ├── platform/           # Framebuffer, desktop, input and diagnostics
+    └── ui/                 # Reusable keyboard and emoji primitives
 ~~~
 
-Ключевая граница: UI получает типизированные события и состояние приложения, но не вызывает TDLib напрямую. Слой Telegram не зависит от Macroquad.
+`entities` остаётся независимым от UI и TDLib. Feature-модули собирают пользовательские сценарии. `shared` предоставляет API и платформенные примитивы без зависимости от feature UI. `app` соединяет слои и владеет состоянием процесса. Дальнейшее разбиение крупных модулей выполняется вертикальными срезами без смены внешнего поведения.
 
 ## 4. Этапы работ
 
@@ -103,7 +73,9 @@ tgmuos-native/
 
 - [ ] Создать минимальный Cargo-проект.
 - [ ] Собрать AArch64 Linux binary.
-- [ ] Запустить Macroquad/Miniquad на RG35XX SP.
+- [x] Подтвердить, что Macroquad/Miniquad X11 backend не запускается в muOS runtime.
+- [x] Реализовать software canvas с прямым выводом в `/dev/fb0`.
+- [ ] Проверить framebuffer формат и отображение экрана на RG35XX SP.
 - [ ] Проверить 640x480 и fullscreen.
 - [ ] Проверить D-pad, A/B/X/Y, Start/Select, плечевые кнопки и триггеры.
 - [ ] Проверить кириллицу, fallback-шрифты и emoji.
@@ -111,7 +83,7 @@ tgmuos-native/
 - [ ] Добавить измерение frame time, FPS и RSS.
 - [ ] Проверить корректное завершение приложения.
 
-**Критерий перехода:** прототип стабильно запускается на устройстве и не уступает baseline по базовой отзывчивости. Если графический backend не подходит, сравнить SDL2 до разработки UI.
+**Критерий перехода:** прототип стабильно запускается на устройстве и не уступает baseline по базовой отзывчивости. Макеты шрифтов, joystick и панорамирование framebuffer требуют проверки на устройстве.
 
 ### Этап 2 — TDLib bridge
 
@@ -163,7 +135,12 @@ tgmuos-native/
 ### Этап 5 — мультимедиа
 
 - [ ] Фото: превью, downscale и fullscreen.
-- [ ] Стикеры: static, TGS и WebM.
+- [ ] Стикеры:
+  - [ ] Static WebP: декодировать полный файл и учесть emoji fallback.
+  - [ ] TGS: рендерить первый кадр через Lottie-конвертер; затем добавить анимацию.
+  - [ ] WebM: сохранить фоновый FFmpeg pipeline и воспроизведение кадров.
+  - [ ] Custom emoji: получать и показывать документ по `custom_emoji_id`.
+  - Текущий Rust-срез уже показывает static WebP; TGS/WebM используют thumbnail TDLib. Это fallback, не анимационный паритет.
 - [ ] GIF/animation.
 - [ ] Видео и video notes.
 - [ ] Голосовые сообщения и аудио.
@@ -214,7 +191,7 @@ tgmuos-native/
 
 | Риск | Митигация |
 |---|---|
-| Macroquad/backend не работает на конкретном образе muOS | Проверить на устройстве до переноса UI; держать SDL2 как альтернативу |
+| Различия fbdev-формата или page flipping | Запрашивать параметры через ioctls, проверять формат и делать видимый fallback без page flipping |
 | Несовместимый ABI TDLib | Проверить архитектуру, версии и сигнатуры; изолировать unsafe в ffi.rs |
 | Потеря обновлений TDLib | Не дропать произвольные сообщения; backpressure и отдельные очереди |
 | Повреждение существующей сессии | Резервная копия, прежний каталог данных не изменять до успешной проверки |
@@ -241,9 +218,9 @@ Rust-версия не заменяет LÖVE-версию, пока не вып
 
 1. [ ] Добавить минимальный Cargo workspace и lockfile.
 2. [ ] Добавить скрипт проверки target/toolchain.
-3. [ ] Собрать минимальный Macroquad экран.
+3. [x] Заменить X11-only Macroquad экран на software framebuffer canvas.
 4. [ ] Добавить экран диагностики FPS/frame time/RSS.
 5. [ ] Проверить бинарник на RG35XX SP.
-6. [ ] Зафиксировать результат и принять решение Macroquad vs SDL2.
+6. [ ] Проверить вывод, joystick и frame time на RG35XX SP.
 
 **Не начинать** массовый перенос Lua-файлов до прохождения первого спринта.
