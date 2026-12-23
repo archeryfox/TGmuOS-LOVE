@@ -863,6 +863,7 @@ impl App {
         self.start_pending_audio_files();
         if self.fullscreen_media_id.is_some() {
             if input.back || input.chat_menu {
+                self.stop_fullscreen_playback();
                 self.fullscreen_media_id = None;
                 self.fullscreen_mode = FullscreenMode::Zoom;
                 return;
@@ -935,6 +936,7 @@ impl App {
                     } else {
                         index.saturating_sub(1)
                     };
+                    self.stop_fullscreen_playback();
                     self.fullscreen_media_id = media_ids.get(next).copied();
                     self.fullscreen_zoom = 0.5;
                     self.fullscreen_zoom_target = 1.0;
@@ -1848,6 +1850,30 @@ impl App {
             return true;
         }
         false
+    }
+
+    fn stop_fullscreen_playback(&mut self) {
+        let Some(message) = self
+            .fullscreen_media_id
+            .and_then(|id| {
+                self.history_messages
+                    .iter()
+                    .find(|message| message.id == id)
+            })
+            .cloned()
+        else {
+            return;
+        };
+        let Some(file_id) = message.video_file_id.or(message.video_note_file_id) else {
+            return;
+        };
+        if let Some(mut child) = self.audio_processes.remove(&file_id) {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        self.pending_audio_files.remove(&file_id);
+        self.media_playback_overrides.insert(file_id, false);
+        self.sticker_animation_cache.set_playing(file_id, false);
     }
 
     fn activate_context_menu(&mut self) {
