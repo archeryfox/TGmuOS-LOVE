@@ -940,7 +940,6 @@ impl App {
                     self.fullscreen_zoom_target = 1.0;
                     self.fullscreen_pan = (0.0, 0.0);
                     self.fullscreen_pan_target = (0.0, 0.0);
-                    self.fullscreen_pan_target = (0.0, 0.0);
                 }
             }
             if input.select {
@@ -1555,8 +1554,15 @@ impl App {
                             if let Some(file_id) =
                                 message.video_file_id.or(message.video_note_file_id)
                             {
-                                self.media_playback_overrides.insert(file_id, true);
-                                self.sticker_animation_cache.set_playing(file_id, true);
+                                self.media_playback_overrides
+                                    .insert(file_id, self.autoplay_videos);
+                                self.sticker_animation_cache
+                                    .set_playing(file_id, self.autoplay_videos);
+                                if self.autoplay_videos
+                                    && !self.audio_processes.contains_key(&file_id)
+                                {
+                                    self.toggle_audio_playback(file_id);
+                                }
                             }
                             return false;
                         }
@@ -1719,8 +1725,13 @@ impl App {
             self.fullscreen_pan_target = (0.0, 0.0);
             self.fullscreen_mode = FullscreenMode::Zoom;
             if let Some(file_id) = message.video_file_id.or(message.video_note_file_id) {
-                self.media_playback_overrides.insert(file_id, true);
-                self.sticker_animation_cache.set_playing(file_id, true);
+                self.media_playback_overrides
+                    .insert(file_id, self.autoplay_videos);
+                self.sticker_animation_cache
+                    .set_playing(file_id, self.autoplay_videos);
+                if self.autoplay_videos && !self.audio_processes.contains_key(&file_id) {
+                    self.toggle_audio_playback(file_id);
+                }
             }
             return;
         }
