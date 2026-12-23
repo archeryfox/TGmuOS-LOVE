@@ -142,7 +142,13 @@ fn draw_fullscreen_media(app: &mut App, message_id: i64) {
                 app.media_playback_overrides
                     .get(&file_id)
                     .copied()
-                    .unwrap_or(true),
+                    .unwrap_or_else(|| {
+                        if message.is_video || message.is_video_note {
+                            app.autoplay_videos
+                        } else {
+                            true
+                        }
+                    }),
                 message.is_video_note,
             );
         }
@@ -150,7 +156,7 @@ fn draw_fullscreen_media(app: &mut App, message_id: i64) {
     draw_rounded_rect(
         8.0,
         8.0,
-        270.0,
+        310.0,
         30.0,
         6.0,
         Color::new(0.04, 0.05, 0.07, 0.9),
@@ -161,12 +167,61 @@ fn draw_fullscreen_media(app: &mut App, message_id: i64) {
         FullscreenMode::PanX2Speed => "Pan ×2",
     };
     draw_text(
-        &format!("B Close  R2/Tab Mode: {mode_label}  A Play"),
+        &format!("B Close  R2/Tab: {mode_label}  A Play/Pause"),
         16.0,
         28.0,
         12.0,
         CHAT_TEXT,
     );
+    let is_video = message.is_video || message.is_video_note;
+    let file_id = message.video_file_id.or(message.video_note_file_id);
+    let sound_running = file_id.is_some_and(|id| app.audio_processes.contains_key(&id));
+    draw_rounded_rect(
+        12.0,
+        424.0,
+        616.0,
+        44.0,
+        7.0,
+        Color::new(0.035, 0.045, 0.06, 0.92),
+    );
+    if is_video {
+        let playing = file_id.is_some_and(|id| {
+            app.media_playback_overrides
+                .get(&id)
+                .copied()
+                .unwrap_or(app.autoplay_videos)
+        });
+        let state = if playing { "⏸ Playing" } else { "▶ Paused" };
+        let sound = if sound_running {
+            "Sound: ON"
+        } else {
+            "Sound: OFF"
+        };
+        draw_text(
+            &format!("{state}     {sound}     A: Play/Pause video + sound"),
+            24.0,
+            452.0,
+            14.0,
+            CHAT_TEXT,
+        );
+        if !app.notice.is_empty() {
+            draw_text(
+                &fit_text(&app.notice, 594.0, 12.0),
+                24.0,
+                410.0,
+                12.0,
+                Color::new(1.0, 0.72, 0.38, 1.0),
+            );
+        }
+    } else {
+        draw_text(
+            "A: Play/Pause animation     ←/→: previous/next media",
+            24.0,
+            452.0,
+            14.0,
+            CHAT_TEXT,
+        );
+    }
 }
 
 fn draw_virtual_keyboard(app: &App) {
@@ -767,7 +822,10 @@ fn draw_messages(
         } else {
             sticker_size
         };
-        let mut lines = if (message.is_photo || frame_media) && message.text.is_empty() {
+        let mut lines = if message.is_voice
+            || message.is_audio
+            || ((message.is_photo || frame_media) && message.text.is_empty())
+        {
             Vec::new()
         } else {
             wrap_text(&message.text, text_width, text_size)
@@ -791,6 +849,11 @@ fn draw_messages(
             } else {
                 86.0
             })
+            .max(if message.is_voice || message.is_audio {
+                232.0
+            } else {
+                0.0
+            })
             .max(if message.forwarded_from.is_empty() {
                 0.0
             } else {
@@ -813,6 +876,8 @@ fn draw_messages(
                 photo_height + photo_gap + 20.0
             } else if frame_media {
                 media_height + 20.0
+            } else if message.is_voice || message.is_audio {
+                54.0
             } else {
                 20.0
             };
@@ -1036,6 +1101,27 @@ fn draw_messages(
             }
             text_y += media_height;
         }
+        if message.is_voice || message.is_audio {
+            let label = if message.is_voice {
+                "▶ Voice message"
+            } else {
+                "▶ Audio"
+            };
+            let duration = message
+                .voice_duration
+                .or(message.audio_duration)
+                .unwrap_or(0);
+            draw_rounded_rect(x + 14.0, text_y - 10.0, 204.0, 34.0, 7.0, CHAT_PANEL_ALT);
+            draw_text(label, x + 24.0, text_y + 5.0, 13.0, CHAT_TEXT);
+            draw_text(
+                &format!("{}:{:02}", duration / 60, duration % 60),
+                x + 164.0,
+                text_y + 5.0,
+                12.0,
+                CHAT_MUTED,
+            );
+            text_y += 34.0;
+        }
         for (line_index, line) in lines.iter().enumerate() {
             draw_dynamic_text(
                 line,
@@ -1085,7 +1171,10 @@ fn message_bubble_height(
 ) -> f32 {
     let frame_media =
         message.is_sticker || message.is_video || message.is_video_note || message.is_animation;
-    let mut lines = if (message.is_photo || frame_media) && message.text.is_empty() {
+    let mut lines = if message.is_voice
+        || message.is_audio
+        || ((message.is_photo || frame_media) && message.text.is_empty())
+    {
         Vec::new()
     } else {
         wrap_text(&message.text, text_width, 15.0)
@@ -1110,6 +1199,8 @@ fn message_bubble_height(
             } else {
                 sticker_size
             }) + 20.0
+        } else if message.is_voice || message.is_audio {
+            54.0
         } else {
             20.0
         }
@@ -1440,60 +1531,44 @@ pub fn draw_auth(app: &App) {
 }
 
 fn draw_settings(app: &App) {
-    draw_header("Settings", "Native prototype");
+    draw_header("Settings", "Use ↑/↓ then ←/→ or A");
     let lines = [
-        "Telegram credentials: private config or TG_* variables",
-        "TDLib directory: separate native application data",
-        "Renderer: direct /dev/fb0 framebuffer",
-        "Resolution: 640x480",
-        "Baseline: LÖVE application remains unchanged",
+        format!("Frame rate limit: {} FPS", app.target_fps),
+        format!(
+            "Animated stickers autoplay: {}",
+            if app.autoplay_animated_stickers {
+                "On"
+            } else {
+                "Off"
+            }
+        ),
+        format!(
+            "Videos autoplay: {}",
+            if app.autoplay_videos { "On" } else { "Off" }
+        ),
+        "Logout".to_owned(),
+        "Restart application".to_owned(),
     ];
     for (index, line) in lines.iter().enumerate() {
-        let y = 118.0 + index as f32 * 44.0;
+        let y = 100.0 + index as f32 * 56.0;
         draw_rectangle(
             24.0,
-            y - 24.0,
+            y - 26.0,
             592.0,
-            38.0,
-            if index == 0 {
+            46.0,
+            if index == app.settings_selected {
                 Color::new(0.13, 0.24, 0.32, 1.0)
             } else {
                 PANEL
             },
         );
-        draw_text(line, 38.0, y, 15.0, WHITE);
+        draw_text(line, 38.0, y + 2.0, 15.0, WHITE);
     }
-    let restart_selected = app.settings_selected == 2;
-    draw_rectangle(
-        24.0,
-        332.0,
-        592.0,
-        54.0,
-        if restart_selected {
-            Color::new(0.13, 0.24, 0.32, 1.0)
-        } else {
-            PANEL
-        },
-    );
-    draw_text("RESTART APPLICATION", 38.0, 365.0, 16.0, WHITE);
-    let logout_selected = app.settings_selected == 1;
-    draw_rectangle(
-        24.0,
-        398.0,
-        592.0,
-        54.0,
-        if logout_selected {
-            Color::new(0.55, 0.16, 0.16, 1.0)
-        } else {
-            PANEL
-        },
-    );
-    draw_text("ВЫЙТИ И ПЕРЕПРИВЯЗАТЬ АККАУНТ", 38.0, 431.0, 16.0, WHITE);
     draw_text(
-        "A: select  |  D-pad: navigate  |  B: back",
+        "A/←/→ change selected value. Preferences save locally.",
         24.0,
-        471.0,
-        13.0,
+        452.0,
+        12.0,
         MUTED,
     );
 }

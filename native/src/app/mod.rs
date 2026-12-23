@@ -170,6 +170,40 @@ fn native_data_directory() -> PathBuf {
         })
 }
 
+fn load_display_preferences() -> (u32, bool, bool) {
+    let path = native_data_directory().join("display.conf");
+    let Ok(data) = fs::read_to_string(path) else {
+        return (30, true, false);
+    };
+    let mut fps = 30;
+    let mut autoplay_stickers = true;
+    let mut autoplay_videos = false;
+    for line in data.lines() {
+        if let Some(value) = line.strip_prefix("fps=") {
+            fps = if value.trim() == "60" { 60 } else { 30 };
+        } else if let Some(value) = line.strip_prefix("autoplay_stickers=") {
+            autoplay_stickers = value.trim() == "1";
+        } else if let Some(value) = line.strip_prefix("autoplay_videos=") {
+            autoplay_videos = value.trim() == "1";
+        }
+    }
+    (fps, autoplay_stickers, autoplay_videos)
+}
+
+fn save_display_preferences(fps: u32, autoplay_stickers: bool, autoplay_videos: bool) {
+    let directory = native_data_directory();
+    if fs::create_dir_all(&directory).is_err() {
+        return;
+    }
+    let data = format!(
+        "fps={}\nautoplay_stickers={}\nautoplay_videos={}\n",
+        if fps == 60 { 60 } else { 30 },
+        u8::from(autoplay_stickers),
+        u8::from(autoplay_videos)
+    );
+    let _ = fs::write(directory.join("display.conf"), data);
+}
+
 pub const CHAT_LIST_HEADER_HEIGHT: f32 = 56.0;
 pub const CHAT_LIST_ROW_HEIGHT: f32 = 68.0;
 
@@ -635,6 +669,7 @@ pub struct App {
     pub fullscreen_zoom_target: f32,
     pub fullscreen_mode: FullscreenMode,
     pub fullscreen_pan: (f32, f32),
+    pub fullscreen_pan_target: (f32, f32),
     pub context_menu: Option<ContextMenu>,
     pub reply_to_message_id: Option<i64>,
     pub edit_message_id: Option<i64>,
@@ -655,6 +690,8 @@ pub struct App {
     pub(crate) message_positions: BTreeMap<i64, MessagePosition>,
     pub media_playback_overrides: BTreeMap<i64, bool>,
     pub autoplay_animated_stickers: bool,
+    pub autoplay_videos: bool,
+    pub target_fps: u32,
     pub chats: Vec<ChatSummary>,
     pub messages: Vec<MessageSummary>,
     pub photo_cache: PhotoCache,
@@ -718,6 +755,11 @@ impl App {
                 String::new(),
             ),
         };
+        let (target_fps, autoplay_animated_stickers, autoplay_videos) = if cfg!(test) {
+            (30, true, false)
+        } else {
+            load_display_preferences()
+        };
         Self {
             screen: Screen::Auth,
             debug_controller_visible: false,
@@ -747,6 +789,7 @@ impl App {
             fullscreen_zoom_target: 1.0,
             fullscreen_mode: FullscreenMode::Zoom,
             fullscreen_pan: (0.0, 0.0),
+            fullscreen_pan_target: (0.0, 0.0),
             context_menu: None,
             reply_to_message_id: None,
             edit_message_id: None,
@@ -766,7 +809,9 @@ impl App {
             history_max_scroll: 0.0,
             message_positions: BTreeMap::new(),
             media_playback_overrides: BTreeMap::new(),
-            autoplay_animated_stickers: true,
+            autoplay_animated_stickers,
+            autoplay_videos,
+            target_fps,
             chats: Vec::new(),
             messages: Vec::new(),
             photo_cache: PhotoCache::default(),
@@ -810,6 +855,9 @@ impl App {
         self.animate_history_scroll(dt);
         self.fullscreen_zoom +=
             (self.fullscreen_zoom_target - self.fullscreen_zoom) * (1.0 - (-14.0 * dt).exp());
+        let pan_blend = 1.0 - (-18.0 * dt).exp();
+        self.fullscreen_pan.0 += (self.fullscreen_pan_target.0 - self.fullscreen_pan.0) * pan_blend;
+        self.fullscreen_pan.1 += (self.fullscreen_pan_target.1 - self.fullscreen_pan.1) * pan_blend;
         let mut input = input;
         self.poll_worker();
         self.start_pending_audio_files();
@@ -841,17 +889,23 @@ impl App {
                     } else {
                         24.0
                     };
+                    let max_x = 320.0 * (self.fullscreen_zoom_target - 1.0).max(0.0);
+                    let max_y = 240.0 * (self.fullscreen_zoom_target - 1.0).max(0.0);
                     if input.up {
-                        self.fullscreen_pan.1 += speed;
+                        self.fullscreen_pan_target.1 =
+                            (self.fullscreen_pan_target.1 + speed).clamp(-max_y, max_y);
                     }
                     if input.down {
-                        self.fullscreen_pan.1 -= speed;
+                        self.fullscreen_pan_target.1 =
+                            (self.fullscreen_pan_target.1 - speed).clamp(-max_y, max_y);
                     }
                     if input.left {
-                        self.fullscreen_pan.0 += speed;
+                        self.fullscreen_pan_target.0 =
+                            (self.fullscreen_pan_target.0 + speed).clamp(-max_x, max_x);
                     }
                     if input.right {
-                        self.fullscreen_pan.0 -= speed;
+                        self.fullscreen_pan_target.0 =
+                            (self.fullscreen_pan_target.0 - speed).clamp(-max_x, max_x);
                     }
                 }
             }
@@ -885,6 +939,8 @@ impl App {
                     self.fullscreen_zoom = 0.5;
                     self.fullscreen_zoom_target = 1.0;
                     self.fullscreen_pan = (0.0, 0.0);
+                    self.fullscreen_pan_target = (0.0, 0.0);
+                    self.fullscreen_pan_target = (0.0, 0.0);
                 }
             }
             if input.select {
@@ -903,9 +959,22 @@ impl App {
                             .media_playback_overrides
                             .get(&file_id)
                             .copied()
-                            .unwrap_or(true);
-                        self.media_playback_overrides.insert(file_id, !playing);
-                        self.sticker_animation_cache.set_playing(file_id, !playing);
+                            .unwrap_or_else(|| {
+                                (message.is_video || message.is_video_note) && self.autoplay_videos
+                                    || message.is_sticker
+                                    || message.is_animation
+                            });
+                        let next_playing = !playing;
+                        if message.is_video || message.is_video_note {
+                            if next_playing {
+                                self.toggle_audio_playback(file_id);
+                            } else if self.audio_processes.contains_key(&file_id) {
+                                self.toggle_audio_playback(file_id);
+                            }
+                        }
+                        self.media_playback_overrides.insert(file_id, next_playing);
+                        self.sticker_animation_cache
+                            .set_playing(file_id, next_playing);
                     }
                 }
             }
@@ -1151,10 +1220,18 @@ impl App {
         }
         if input.select && self.screen == Screen::Settings {
             match self.settings_selected {
-                1 => self.logout(),
-                2 => self.restart_requested = true,
+                0 => self.target_fps = if self.target_fps == 30 { 60 } else { 30 },
+                1 => self.autoplay_animated_stickers = !self.autoplay_animated_stickers,
+                2 => self.autoplay_videos = !self.autoplay_videos,
+                3 => self.logout(),
+                4 => self.restart_requested = true,
                 _ => {}
             }
+            save_display_preferences(
+                self.target_fps,
+                self.autoplay_animated_stickers,
+                self.autoplay_videos,
+            );
             return;
         }
         if self.screen == Screen::Attachments {
@@ -1203,7 +1280,20 @@ impl App {
                 self.settings_selected = self.settings_selected.saturating_sub(1);
             }
             if input.down {
-                self.settings_selected = (self.settings_selected + 1).min(2);
+                self.settings_selected = (self.settings_selected + 1).min(4);
+            }
+            if input.left || input.right {
+                match self.settings_selected {
+                    0 => self.target_fps = if self.target_fps == 30 { 60 } else { 30 },
+                    1 => self.autoplay_animated_stickers = !self.autoplay_animated_stickers,
+                    2 => self.autoplay_videos = !self.autoplay_videos,
+                    _ => {}
+                }
+                save_display_preferences(
+                    self.target_fps,
+                    self.autoplay_animated_stickers,
+                    self.autoplay_videos,
+                );
             }
             return;
         }
@@ -1461,6 +1551,7 @@ impl App {
                             self.fullscreen_zoom = 0.5;
                             self.fullscreen_zoom_target = 1.0;
                             self.fullscreen_pan = (0.0, 0.0);
+                            self.fullscreen_pan_target = (0.0, 0.0);
                             if let Some(file_id) =
                                 message.video_file_id.or(message.video_note_file_id)
                             {
@@ -1616,6 +1707,7 @@ impl App {
             self.fullscreen_zoom = 1.0;
             self.fullscreen_zoom_target = 1.0;
             self.fullscreen_pan = (0.0, 0.0);
+            self.fullscreen_pan_target = (0.0, 0.0);
             self.fullscreen_mode = FullscreenMode::Zoom;
             return;
         }
@@ -1624,6 +1716,7 @@ impl App {
             self.fullscreen_zoom = 0.5;
             self.fullscreen_zoom_target = 1.0;
             self.fullscreen_pan = (0.0, 0.0);
+            self.fullscreen_pan_target = (0.0, 0.0);
             self.fullscreen_mode = FullscreenMode::Zoom;
             if let Some(file_id) = message.video_file_id.or(message.video_note_file_id) {
                 self.media_playback_overrides.insert(file_id, true);
@@ -1842,6 +1935,7 @@ impl App {
                     self.fullscreen_zoom = 0.5;
                     self.fullscreen_zoom_target = 1.0;
                     self.fullscreen_pan = (0.0, 0.0);
+                    self.fullscreen_pan_target = (0.0, 0.0);
                 }
             }
             "toggle_playback" => {
@@ -1931,7 +2025,7 @@ impl App {
             return;
         };
         match Command::new("ffplay")
-            .args(["-nodisp", "-autoexit", "-loglevel", "error", "-vn", "-i"])
+            .args(["-nodisp", "-autoexit", "-loglevel", "error", "-i"])
             .arg(path)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -3171,7 +3265,7 @@ mod tests {
     fn settings_reload_button_requests_a_process_restart() {
         let mut app = App::new();
         app.screen = Screen::Settings;
-        app.settings_selected = 2;
+        app.settings_selected = 4;
 
         app.update(Input {
             select: true,

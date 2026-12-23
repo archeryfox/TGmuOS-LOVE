@@ -90,7 +90,8 @@ fn run() -> Result<(), String> {
             frame_started.elapsed().as_secs_f64(),
         );
         previous_frame = Instant::now();
-        if let Some(remaining) = Duration::from_millis(16).checked_sub(frame_started.elapsed()) {
+        let frame_budget = Duration::from_secs_f64(1.0 / f64::from(app.target_fps.max(1)));
+        if let Some(remaining) = frame_budget.checked_sub(frame_started.elapsed()) {
             std::thread::sleep(remaining);
         }
     }

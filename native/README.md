@@ -15,14 +15,16 @@ src/
 │   ├── chat/model.rs       # Chat DTO used across features
 │   └── message/model.rs    # Message/media DTOs and hitbox data
 ├── features/
-│   ├── auth/               # Authorization UI flow and CLI
-│   ├── chat/               # History pagination and chat-specific behavior
-│   └── shell/              # Screen composition and top-level UI
+│   ├── auth/{api,model,ui}/
+│   ├── chat/{api,model,ui}/
+│   ├── help/ui/
+│   └── messages/{api,model,ui}/
 └── shared/
     ├── api/telegram/       # TDLib FFI, worker and config
+    ├── lib/                # Shared text/emoji helpers
     ├── media/              # Photo and animation decoding/cache
-    ├── platform/           # Framebuffer, desktop, gamepad and diagnostics
-    └── ui/                 # Keyboard and emoji primitives
+    ├── system/             # Framebuffer, desktop, gamepad and diagnostics
+    └── ui/                 # Keyboard and shared UI primitives
 ~~~
 
 `entities` holds data shared between features. `features` owns user-facing
@@ -46,6 +48,10 @@ boundaries; avoid adding dependencies between feature UI modules.
   private data directory; existing unkeyed databases are preserved and refused
   until an explicit migration path is available
 - FPS, frame-time, update/draw-time and uptime diagnostics (F3)
+- Selectable 30/60 FPS pacing, saved with animated-sticker/video autoplay
+  settings in the native `display.conf`
+- Eased fullscreen panning, a video play/pause panel, and voice/audio message
+  controls. Sound playback currently relies on an external `ffplay` executable.
 
 Animated sticker decoding currently caps clips at 24 frames, 128 px per edge,
 and two seconds. That keeps decode and cache work bounded, but does not yet
