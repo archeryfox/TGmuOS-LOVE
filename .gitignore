@@ -1,34 +1,14 @@
 # Build artifacts
-dist/
-*.zip
-build/
-build-host/
+native/target/
+native/.cargo/
+*.o
+*.so
 
-# Local editor / file manager metadata
-.directory
-.DS_Store
-
-# Private configs and session data (never commit)
-telegram.conf
-subscription.conf
-subscription-sources.txt
-mtproto.conf
-manual-sing-box.json
-proxy.conf
-accounts.json
-data/
+# Logs
+logs/
 *.log
-.obsidian/
-lib/love_11.5/
 
-# Runtime log
-log.txt
-
-# Private VPN/proxy configs (never commit)
-config/
-
-# Local planning notes
-plans/
-
-# Rust tool build artifacts
-tools/screen-editor/target/
+# OS
+.DS_Store
+Thumbs.db
+telegram.conf

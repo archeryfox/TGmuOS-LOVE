@@ -542,10 +542,10 @@ impl Framebuffer {
             .map_err(|error| format!("cannot open {}: {error}", path.display()))?;
         let mut variable = FbVarScreenInfo::default();
         let mut fixed = unsafe { std::mem::zeroed::<FbFixScreenInfo>() };
-        if unsafe { libc::ioctl(file.as_raw_fd(), FBIOGET_VSCREENINFO as libc::c_int, &mut variable) } < 0 {
+        if unsafe { libc::ioctl(file.as_raw_fd(), FBIOGET_VSCREENINFO, &mut variable) } < 0 {
             return Err(format!("cannot query framebuffer mode: {}", io_error()));
         }
-        if unsafe { libc::ioctl(file.as_raw_fd(), FBIOGET_FSCREENINFO as libc::c_int, &mut fixed) } < 0 {
+        if unsafe { libc::ioctl(file.as_raw_fd(), FBIOGET_FSCREENINFO, &mut fixed) } < 0 {
             return Err(format!("cannot query framebuffer memory: {}", io_error()));
         }
         if variable.xres as usize != TARGET_WIDTH || variable.yres as usize != TARGET_HEIGHT {
@@ -630,7 +630,7 @@ impl Framebuffer {
             if unsafe {
                 libc::ioctl(
                     self._file.as_raw_fd(),
-                    FBIOPAN_DISPLAY as libc::c_int,
+                    FBIOPAN_DISPLAY,
                     &mut variable as *mut FbVarScreenInfo,
                 )
             } == 0
