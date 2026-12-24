@@ -66,6 +66,7 @@ pub fn for_message(
     }
     items.extend([
         item("Copy", "copy"),
+        item("Mark read", "mark_read"),
         item("React", "react"),
         item("Forward", "forward"),
         item(

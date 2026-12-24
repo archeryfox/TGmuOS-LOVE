@@ -11,14 +11,26 @@ use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError, TrySendError};
 use std::thread::{self, JoinHandle};
 use std::time::Instant;
 
-const MAX_FRAMES: usize = 24;
 const MAX_TGS_BYTES: u64 = 1024 * 1024;
 const MAX_FRAME_EDGE: u16 = 128;
-const MAX_DURATION_SECONDS: u32 = 2;
 const CACHE_CAPACITY: usize = 8;
 const REQUEST_CAPACITY: usize = 4;
 const WEBM_FPS: u32 = 12;
 const TGS_FPS: u32 = 24;
+
+fn max_duration_for(format: StickerFormat) -> u32 {
+    match format {
+        StickerFormat::Webm | StickerFormat::Gif | StickerFormat::Tgs => 2,
+        _ => 300,
+    }
+}
+
+fn max_frames_for(format: StickerFormat) -> usize {
+    match format {
+        StickerFormat::Webm | StickerFormat::Gif | StickerFormat::Tgs => 24,
+        _ => 48,
+    }
+}
 static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,6 +48,8 @@ struct DecodeRequest {
     format: StickerFormat,
     circular: bool,
     epoch: u64,
+    max_duration: u32,
+    max_frames: usize,
 }
 
 #[derive(Debug)]
@@ -80,6 +94,7 @@ pub struct AnimationCache {
     _worker: Option<JoinHandle<()>>,
     entries: HashMap<i64, AnimationEntry>,
     in_flight: HashMap<i64, (PathBuf, u64)>,
+    playback_intents: HashMap<i64, bool>,
     epoch: u64,
     clock: u64,
 }
@@ -120,6 +135,7 @@ impl AnimationCache {
             _worker: worker,
             entries: HashMap::new(),
             in_flight: HashMap::new(),
+            playback_intents: HashMap::new(),
             epoch: 0,
             clock: 0,
         }
@@ -128,6 +144,7 @@ impl AnimationCache {
     pub fn clear(&mut self) {
         self.entries.clear();
         self.in_flight.clear();
+        self.playback_intents.clear();
         self.epoch = self.epoch.wrapping_add(1);
     }
 
@@ -171,6 +188,8 @@ impl AnimationCache {
                 format,
                 circular,
                 epoch: self.epoch,
+                max_duration: max_duration_for(format),
+                max_frames: max_frames_for(format),
             };
             let Some(requests) = self.requests.as_ref() else {
                 return AnimationStatus::Failed;
@@ -188,7 +207,10 @@ impl AnimationCache {
                             frame_seconds: 1.0 / fps_for(format) as f64,
                             started_at: Instant::now(),
                             play_position: 0.0,
-                            playing: autoplay,
+                            playing: self
+                                .playback_intents
+                                .remove(&file_id)
+                                .unwrap_or(autoplay),
                             circular,
                             last_used: self.clock,
                         },
@@ -223,6 +245,8 @@ impl AnimationCache {
     pub fn set_playing(&mut self, file_id: i64, playing: bool) {
         if let Some(entry) = self.entries.get_mut(&file_id) {
             set_entry_playing(entry, playing);
+        } else {
+            self.playback_intents.insert(file_id, playing);
         }
     }
 
@@ -390,9 +414,9 @@ fn decode_animation_to_frames(
         .args(["-y", "-v", "error", "-threads", "1", "-i"])
         .arg(&input)
         .args(["-an", "-t"])
-        .arg(MAX_DURATION_SECONDS.to_string())
+        .arg(request.max_duration.to_string())
         .args(["-vf", &filter, "-frames:v"])
-        .arg(MAX_FRAMES.to_string())
+        .arg(request.max_frames.to_string())
         .args(["-start_number", "1", "-pix_fmt", "rgba"])
         .arg(&pattern)
         .output()
@@ -400,7 +424,7 @@ fn decode_animation_to_frames(
     ensure_success(output, "ffmpeg frame extraction failed")?;
 
     let mut frames = Vec::new();
-    for frame_index in 1..=MAX_FRAMES {
+    for frame_index in 1..=request.max_frames {
         let frame_path = output_dir.join(format!("frame_{frame_index:03}.png"));
         let bytes = match fs::read(frame_path) {
             Ok(bytes) => bytes,

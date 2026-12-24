@@ -8,6 +8,7 @@ pub enum Screen {
     Diagnostics,
     Profile,
     Attachments,
+    StickerSetViewer,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

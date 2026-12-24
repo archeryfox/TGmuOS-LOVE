@@ -9,6 +9,8 @@ const SDL_WINDOW_RESIZABLE: u32 = 0x20;
 const SDL_QUIT: u32 = 0x100;
 const SDL_KEYDOWN: u32 = 0x300;
 const SDL_TEXTINPUT: u32 = 0x303;
+const SDL_MOUSEMOTION: u32 = 0x400;
+const SDL_MOUSEBUTTONDOWN: u32 = 0x401;
 
 type Init = unsafe extern "C" fn(u32) -> c_int;
 type CreateWindow =
@@ -150,6 +152,17 @@ impl Sdl {
                         input
                             .text
                             .push_str(&String::from_utf8_lossy(&bytes[..length]));
+                    }
+                    SDL_MOUSEMOTION => {
+                        let x = i32::from_ne_bytes(event.0[20..24].try_into().unwrap());
+                        let y = i32::from_ne_bytes(event.0[24..28].try_into().unwrap());
+                        input.mouse_position = (x as f32, y as f32);
+                    }
+                    SDL_MOUSEBUTTONDOWN => {
+                        let x = i32::from_ne_bytes(event.0[20..24].try_into().unwrap());
+                        let y = i32::from_ne_bytes(event.0[24..28].try_into().unwrap());
+                        input.mouse_position = (x as f32, y as f32);
+                        input.mouse_pressed = true;
                     }
                     _ => {}
                 }

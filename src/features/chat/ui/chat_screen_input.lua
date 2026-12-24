@@ -306,6 +306,8 @@ return function(messenger_screen, layout)
             else
                 self.tg:request_media_playback(message)
             end
+        elseif kind == "messageVoiceNote" or kind == "messageAudio" then
+            self.tg:request_media_playback(message)
         else
             self:open_message_context_menu(message)
         end
@@ -1030,6 +1032,19 @@ self.fullscreen_zoom = 1.2
                 local step = (self.conv_area_h or 300) * 0.9
                 self.model.scroll = math.max(0, self.model.scroll - step)
             elseif key == "a" then
+                local message = self:focused_message()
+                if message then
+                    local kind = message.content and message.content["@type"]
+                    if kind == "messageVoiceNote" or kind == "messageAudio" then
+                        local _, _, playing = self.tg:media_playback_state(message)
+                        if playing then
+                            self.tg:pause_media_playback(message)
+                        else
+                            self.tg:request_media_playback(message)
+                        end
+                        return
+                    end
+                end
                 local chat = self.tg.chats_by_id[self.tg.current_chat_id]
                 local is_archived = chat and chat.chat_list and chat.chat_list["@type"] == "chatListArchive"
                 self.tg:archive_chat(self.tg.current_chat_id, not is_archived)

@@ -36,6 +36,7 @@ pub fn draw(app: &mut App, emoji_font: Option<&Font>) {
         Screen::Diagnostics => draw_diagnostics(app),
         Screen::Profile => draw_profile(app),
         Screen::Attachments => draw_attachments(app),
+        Screen::StickerSetViewer => draw_sticker_set_viewer(app, emoji_font),
     }
 
     if let Some(message_id) = app.fullscreen_media_id {
@@ -105,11 +106,13 @@ fn draw_fullscreen_media(app: &mut App, message_id: i64) {
         480.0 * app.fullscreen_zoom,
     );
     if message.is_photo {
-        if let Some(path) = message
-            .photo_file_id
-            .and_then(|id| app.photo_paths.get(&id))
-        {
+        let photo_id = app
+            .fullscreen_high_quality_photo
+            .or(message.photo_file_id);
+        if let Some(path) = photo_id.and_then(|id| app.photo_paths.get(&id)) {
             let _ = app.photo_cache.draw_tdlib_photo(Some(path), true, target);
+        } else if app.fullscreen_high_quality_photo.is_some() {
+            draw_text("Downloading high quality...", 258.0, 242.0, 16.0, CHAT_TEXT);
         } else {
             draw_text("Loading photo...", 258.0, 242.0, 16.0, CHAT_TEXT);
         }
@@ -167,7 +170,7 @@ fn draw_fullscreen_media(app: &mut App, message_id: i64) {
         FullscreenMode::PanX2Speed => "Pan ×2",
     };
     draw_text(
-        &format!("B Close  R2/Tab: {mode_label}  A Play/Pause"),
+        &format!("B Close  R2/Tab: {mode_label}  A Play/Pause  ←/→ media"),
         16.0,
         28.0,
         12.0,
@@ -204,6 +207,59 @@ fn draw_fullscreen_media(app: &mut App, message_id: i64) {
             14.0,
             CHAT_TEXT,
         );
+        if let Some(duration) = message.video_duration.or(message.video_note_duration) {
+            let progress = if duration > 0 {
+                app.video_position.min(duration as f32) / duration as f32
+            } else {
+                0.0
+            };
+            let bar_x = 24.0;
+            let bar_y = 396.0;
+            let bar_w = 592.0;
+            let bar_h = 8.0;
+            draw_rounded_rect(
+                bar_x,
+                bar_y,
+                bar_w,
+                bar_h,
+                bar_h / 2.0,
+                Color::new(0.20, 0.26, 0.34, 1.0),
+            );
+            let fill_w = bar_w * progress;
+            if fill_w > 0.0 {
+                draw_rectangle(
+                    bar_x,
+                    bar_y,
+                    fill_w,
+                    bar_h,
+                    CHAT_ACCENT,
+                );
+            }
+            let current_secs = app.video_position as i64;
+            let total_secs = duration;
+            let time_label = format!(
+                "{}:{:02} / {}:{:02}",
+                current_secs / 60,
+                current_secs % 60,
+                total_secs / 60,
+                total_secs % 60
+            );
+            draw_text(
+                &time_label,
+                bar_x,
+                bar_y - 14.0,
+                12.0,
+                CHAT_MUTED,
+            );
+            let hint_text = "←/→: media   R2/Tab: mode   A: Play/Pause";
+            draw_text(
+                hint_text,
+                24.0,
+                bar_y + bar_h + 6.0,
+                12.0,
+                CHAT_MUTED,
+            );
+        }
         if !app.notice.is_empty() {
             draw_text(
                 &fit_text(&app.notice, 594.0, 12.0),
@@ -214,13 +270,29 @@ fn draw_fullscreen_media(app: &mut App, message_id: i64) {
             );
         }
     } else {
-        draw_text(
-            "A: Play/Pause animation     ←/→: previous/next media",
-            24.0,
-            452.0,
-            14.0,
-            CHAT_TEXT,
-        );
+        let is_animated_media = message.is_animation
+            || (message.is_sticker
+                && matches!(
+                    message.sticker_format,
+                    StickerFormat::Tgs | StickerFormat::Webm | StickerFormat::Gif
+                ));
+        if is_animated_media {
+            draw_text(
+                "A: Play/Pause   ←/→: media   R2/Tab: mode",
+                24.0,
+                452.0,
+                14.0,
+                CHAT_TEXT,
+            );
+        } else {
+            draw_text(
+                "←/→: media   R2/Tab: mode",
+                24.0,
+                452.0,
+                14.0,
+                CHAT_TEXT,
+            );
+        }
     }
 }
 
@@ -279,6 +351,7 @@ fn draw_virtual_keyboard(app: &App) {
                 Key::Backspace => "⌫",
                 Key::Space => "SPACE",
                 Key::NextLayout => "RU/EN/😀",
+                Key::StickerPacks => "Стикеры",
                 Key::Shift => "Shift",
                 Key::Done => "OK",
             };
@@ -571,6 +644,8 @@ fn draw_conversation_pane(
         let layout = draw_messages(
             &app.messages,
             MessageRenderContext {
+                audio_processes: &app.audio_processes,
+                audio_position: app.audio_position,
                 photo_paths: &app.photo_paths,
                 media_paths: &app.media_paths,
                 media_thumbnail_paths: &app.media_thumbnail_paths,
@@ -589,6 +664,7 @@ fn draw_conversation_pane(
         app.history_max_scroll = layout.max_scroll;
         app.history_scroll_target = app.history_scroll_target.min(layout.max_scroll);
         app.history_scroll_offset = app.history_scroll_offset.min(layout.max_scroll);
+        app.apply_history_stick_to_top(layout.max_scroll);
         app.message_positions = layout.positions;
         app.message_hitboxes = layout.hitboxes;
         if app
@@ -706,6 +782,31 @@ fn draw_conversation_pane(
             14.0,
             CHAT_TEXT,
         );
+        if let Some(button) = app.history_load_more_rect() {
+            let label = if app.history.loading {
+                "Loading..."
+            } else if app.history.error {
+                "Retry"
+            } else {
+                "Load more"
+            };
+            draw_rounded_rect(
+                button.x,
+                button.y,
+                button.w,
+                button.h,
+                7.0,
+                Color::new(0.04, 0.05, 0.07, 0.94),
+            );
+            let label_width = measure_text(label, None, 12, 1.0).width;
+            draw_text(
+                label,
+                button.x + (button.w - label_width) / 2.0,
+                button.y + 8.0,
+                12.0,
+                CHAT_TEXT,
+            );
+        }
     } else {
         draw_rectangle(left_width, header_y, pane_width, 480.0 - header_y, CHAT_BG);
         let center_x = left_width + pane_width / 2.0;
@@ -728,6 +829,8 @@ fn draw_conversation_pane(
 }
 
 struct MessageRenderContext<'a> {
+    audio_processes: &'a std::collections::BTreeMap<i64, std::process::Child>,
+    audio_position: f32,
     photo_paths: &'a BTreeMap<i64, PathBuf>,
     media_paths: &'a BTreeMap<i64, PathBuf>,
     media_thumbnail_paths: &'a BTreeMap<i64, PathBuf>,
@@ -755,6 +858,8 @@ fn draw_messages(
     context: MessageRenderContext<'_>,
 ) -> MessageRenderLayout {
     let MessageRenderContext {
+        audio_processes,
+        audio_position,
         photo_paths,
         media_paths,
         media_thumbnail_paths,
@@ -900,18 +1005,27 @@ fn draw_messages(
             bottom = top - 7.0;
             continue;
         }
-        draw_rounded_rect(
-            x,
-            top,
-            bubble_width,
-            bubble_height,
-            9.0,
-            if message.is_outgoing {
-                CHAT_ACCENT_DARK
-            } else {
-                CHAT_PANEL_ALT
-            },
-        );
+        let is_text_only = !message.is_photo
+            && !message.is_sticker
+            && !message.is_video
+            && !message.is_video_note
+            && !message.is_animation
+            && !message.is_voice
+            && !message.is_audio;
+        if is_text_only {
+            draw_rounded_rect(
+                x,
+                top,
+                bubble_width,
+                bubble_height,
+                9.0,
+                if message.is_outgoing {
+                    CHAT_ACCENT_DARK
+                } else {
+                    CHAT_PANEL_ALT
+                },
+            );
+        }
         layout.hitboxes.push(MessageHitbox {
             message_id: message.id,
             x,
@@ -933,7 +1047,7 @@ fn draw_messages(
             text_y += 16.0;
         }
         if message.is_photo {
-            let target = Rect::new(x + 14.0, text_y - 10.0, photo_width, photo_height);
+            let target = Rect::new(x + 14.0, text_y - 6.0, photo_width, photo_height);
             let placeholder = message
                 .photo_file_id
                 .and_then(|file_id| photo_paths.get(&file_id))
@@ -965,7 +1079,7 @@ fn draw_messages(
             text_y += photo_height + photo_gap;
         }
         if frame_media {
-            let target = Rect::new(x + 14.0, text_y - 10.0, media_width, media_height);
+            let target = Rect::new(x + 14.0, text_y - 6.0, media_width, media_height);
             let media_file_id = message
                 .sticker_file_id
                 .or(message.animation_file_id)
@@ -1111,16 +1225,72 @@ fn draw_messages(
                 .voice_duration
                 .or(message.audio_duration)
                 .unwrap_or(0);
-            draw_rounded_rect(x + 14.0, text_y - 10.0, 204.0, 34.0, 7.0, CHAT_PANEL_ALT);
-            draw_text(label, x + 24.0, text_y + 5.0, 13.0, CHAT_TEXT);
-            draw_text(
-                &format!("{}:{:02}", duration / 60, duration % 60),
-                x + 164.0,
-                text_y + 5.0,
-                12.0,
-                CHAT_MUTED,
-            );
-            text_y += 34.0;
+            let file_id = message
+                .voice_file_id
+                .or(message.audio_file_id);
+            let playing = file_id
+                .map(|id| audio_processes.contains_key(&id))
+                .unwrap_or(false);
+            let progress = if duration > 0 {
+                audio_position.min(duration as f32) / duration as f32
+            } else {
+                0.0
+            };
+            let wave_x = x + 14.0;
+            let wave_y = text_y - 10.0;
+            let wave_w = 204.0;
+            let wave_h = 34.0;
+            draw_rounded_rect(wave_x, wave_y, wave_w, wave_h, 7.0, CHAT_PANEL_ALT);
+            draw_text(label, wave_x + 10.0, wave_y + 6.0, 12.0, CHAT_TEXT);
+            // Sound wave visualization
+            let wave_bottom = wave_y + wave_h - 8.0;
+            let bar_count = 12;
+            let bar_w = 3.0;
+            let bar_gap = 4.0;
+            for i in 0..bar_count {
+                let bar_x = wave_x + 10.0 + i as f32 * (bar_w + bar_gap);
+                let height = if i % 3 == 0 { 6.0 } else if i % 3 == 1 { 10.0 } else { 4.0 };
+                let bar_color = if playing {
+                    if i % 2 == 0 { CHAT_ACCENT } else { CHAT_MUTED }
+                } else {
+                    CHAT_MUTED
+                };
+                draw_rectangle(bar_x, wave_bottom - height, bar_w, height, bar_color);
+            }
+            // Progress bar
+            if duration > 0 {
+                let prog_y = wave_y + wave_h + 2.0;
+                let prog_h = 3.0;
+                draw_rectangle(wave_x, prog_y, wave_w, prog_h, Color::new(0.20, 0.26, 0.34, 1.0));
+                let fill_w = wave_w * progress;
+                if fill_w > 0.0 {
+                    draw_rectangle(wave_x, prog_y, fill_w, prog_h, CHAT_ACCENT);
+                }
+                draw_text(
+                    &format!("{}:{:02}", duration / 60, duration % 60),
+                    wave_x + wave_w - 30.0,
+                    wave_y + 6.0,
+                    11.0,
+                    CHAT_MUTED,
+                );
+                let current_secs = audio_position as i64;
+                draw_text(
+                    &format!("{}:{:02}", current_secs / 60, current_secs % 60),
+                    wave_x + 10.0,
+                    prog_y + prog_h + 1.0,
+                    10.0,
+                    CHAT_MUTED,
+                );
+            } else {
+                draw_text(
+                    &format!("{}:{:02}", duration / 60, duration % 60),
+                    wave_x + wave_w - 30.0,
+                    wave_y + 6.0,
+                    11.0,
+                    CHAT_MUTED,
+                );
+            }
+            text_y += 34.0 + if duration > 0 { 14.0 } else { 0.0 };
         }
         for (line_index, line) in lines.iter().enumerate() {
             draw_dynamic_text(
@@ -1131,6 +1301,36 @@ fn draw_messages(
                 CHAT_TEXT,
                 emoji_font,
             );
+        }
+        let mut button_index = 0;
+        if !message.reaction_emoji.is_empty() {
+            draw_dynamic_text(
+                &message.reaction_emoji,
+                x + 14.0,
+                text_y + lines.len() as f32 * line_height + 2.0,
+                14.0,
+                CHAT_MUTED,
+                emoji_font,
+            );
+        }
+        for button in &message.inline_buttons {
+            let btn_y = text_y + lines.len() as f32 * line_height + 2.0 + button_index as f32 * 16.0;
+            draw_rounded_rect(
+                x + 14.0,
+                btn_y,
+                120.0,
+                14.0,
+                3.0,
+                CHAT_PANEL_ALT,
+            );
+            draw_text(
+                &button.text,
+                x + 20.0,
+                btn_y + 2.0,
+                12.0,
+                CHAT_TEXT,
+            );
+            button_index += 1;
         }
         if selected_message_ids.contains(&message.id) {
             draw_outline(
@@ -1191,6 +1391,16 @@ fn message_bubble_height(
         } else {
             16.0
         }
+        + if !message.reaction_emoji.is_empty() {
+            18.0
+        } else {
+            0.0
+        }
+        + if !message.inline_buttons.is_empty() {
+            16.0 * message.inline_buttons.len() as f32
+        } else {
+            0.0
+        }
         + if message.is_photo {
             photo_height + photo_gap + 20.0
         } else if frame_media {
@@ -1200,7 +1410,7 @@ fn message_bubble_height(
                 sticker_size
             }) + 20.0
         } else if message.is_voice || message.is_audio {
-            54.0
+            68.0
         } else {
             20.0
         }
@@ -1330,7 +1540,7 @@ fn draw_diagnostics(app: &App) {
 
 fn draw_profile(app: &mut App) {
     draw_rectangle(0.0, 0.0, 640.0, 480.0, CHAT_BG);
-    draw_header("Profile", "B Back");
+    draw_header("Profile", "B Back  ←→ Category  ↑/↓ Scroll");
     let chat = app
         .profile_chat_id
         .and_then(|id| app.chats.iter().find(|chat| chat.id == id))
@@ -1366,9 +1576,68 @@ fn draw_profile(app: &mut App) {
             13.0,
             CHAT_MUTED,
         );
-    } else {
-        draw_text("Profile unavailable", 236.0, 240.0, 16.0, CHAT_MUTED);
     }
+
+    // Profile media categories
+    let categories = [
+        ("photos", "Photos"),
+        ("videos", "Videos"),
+        ("files", "Files"),
+        ("links", "Links"),
+        ("music", "Music"),
+        ("voice", "Voice"),
+    ];
+    for (index, (_, label)) in categories.iter().enumerate() {
+        let x = 16.0 + index as f32 * 100.0;
+        let selected = app.profile_category == *categories[index].0;
+        draw_rounded_rect(
+            x,
+            216.0,
+            94.0,
+            26.0,
+            5.0,
+            if selected { CHAT_ACCENT } else { CHAT_PANEL_ALT },
+        );
+        draw_text(label, x + 8.0, 221.0, 11.0, CHAT_TEXT);
+    }
+
+    let messages = &app.profile_media_messages;
+    let list_y = 254.0;
+    let list_h = 480.0 - list_y - 42.0;
+    draw_rectangle(12.0, list_y, 616.0, list_h, PANEL);
+    if messages.is_empty() {
+        draw_text(
+            &format!("No {} in this chat", app.profile_category),
+            24.0,
+            list_y + 20.0,
+            14.0,
+            CHAT_MUTED,
+        );
+    } else {
+        let row_h = 44.0;
+        let visible = ((list_h - 8.0) / row_h).floor() as usize;
+        let start = app.profile_media_scroll;
+        let end = (start + visible).min(messages.len());
+        for idx in start..end {
+            let row_y = list_y + 6.0 + (idx - start) as f32 * row_h;
+            let message = &messages[idx];
+            draw_text(
+                &fit_text(&message.text, 520.0, 13.0),
+                68.0,
+                row_y + 4.0,
+                13.0,
+                CHAT_TEXT,
+            );
+            draw_rectangle(68.0, row_y + row_h - 1.0, 572.0, 1.0, CHAT_PANEL_ALT);
+        }
+    }
+    draw_text(
+        "←/→ — categories   ↑/↓ — scroll",
+        24.0,
+        452.0,
+        12.0,
+        CHAT_MUTED,
+    );
 }
 
 fn draw_attachments(app: &App) {
@@ -1530,42 +1799,144 @@ pub fn draw_auth(app: &App) {
     draw_text("B/Esc: return to chats", 56.0, 298.0, 13.0, ACCENT);
 }
 
-fn draw_settings(app: &App) {
-    draw_header("Settings", "Use ↑/↓ then ←/→ or A");
-    let lines = [
-        format!("Frame rate limit: {} FPS", app.target_fps),
-        format!(
-            "Animated stickers autoplay: {}",
-            if app.autoplay_animated_stickers {
-                "On"
-            } else {
-                "Off"
+fn draw_sticker_set_viewer(app: &mut App, _emoji_font: Option<&Font>) {
+    let Some(viewer) = app.sticker_set_viewer.as_ref() else {
+        return;
+    };
+    draw_header(&viewer.title, "↑/↓/←/→ select   A send   B back");
+    let stickers = &viewer.stickers;
+    if stickers.is_empty() {
+        draw_text("Loading sticker pack...", 24.0, 120.0, 16.0, CHAT_MUTED);
+        return;
+    }
+    let columns = 5;
+    let cell_w = 104.0;
+    let cell_h = 104.0;
+    let gap = 12.0;
+    let start_x = 16.0;
+    let start_y = 76.0;
+    let rows_visible = 4;
+    let scroll = viewer.scroll.min(stickers.len().saturating_sub(columns * rows_visible));
+    for (index, sticker) in stickers.iter().enumerate().skip(scroll * columns).take(columns * rows_visible) {
+        let row = (index - scroll * columns) / columns;
+        let col = (index - scroll * columns) % columns;
+        let x = start_x + col as f32 * (cell_w + gap);
+        let y = start_y + row as f32 * (cell_h + gap);
+        let selected = index == viewer.focus;
+        if index >= scroll * columns && index < (scroll + rows_visible) * columns {
+            draw_rounded_rect(
+                x,
+                y,
+                cell_w,
+                cell_h,
+                7.0,
+                if selected { CHAT_ACCENT } else { CHAT_PANEL_ALT },
+            );
+            if let Some(path) = app.media_paths.get(&sticker.file_id) {
+                let target = Rect::new(x + 8.0, y + 8.0, cell_w - 16.0, cell_h - 16.0);
+                let _ = app.photo_cache.draw_tdlib_photo(Some(path.as_path()), true, target);
             }
-        ),
-        format!(
-            "Videos autoplay: {}",
-            if app.autoplay_videos { "On" } else { "Off" }
-        ),
-        "Logout".to_owned(),
-        "Restart application".to_owned(),
-    ];
-    for (index, line) in lines.iter().enumerate() {
-        let y = 100.0 + index as f32 * 56.0;
-        draw_rectangle(
-            24.0,
-            y - 26.0,
-            592.0,
-            46.0,
-            if index == app.settings_selected {
-                Color::new(0.13, 0.24, 0.32, 1.0)
-            } else {
-                PANEL
-            },
-        );
-        draw_text(line, 38.0, y + 2.0, 15.0, WHITE);
+            if selected {
+                draw_outline(x - 2.0, y - 2.0, cell_w + 4.0, cell_h + 4.0, CHAT_ACCENT, 2.0);
+            }
+            draw_text(
+                &sticker.emoji,
+                x + cell_w / 2.0 - 8.0,
+                y + cell_h - 16.0,
+                14.0,
+                CHAT_TEXT,
+            );
+        }
     }
     draw_text(
-        "A/←/→ change selected value. Preferences save locally.",
+        &format!("{} / {}", viewer.focus + 1, stickers.len()),
+        24.0,
+        444.0,
+        14.0,
+        CHAT_MUTED,
+    );
+}
+
+fn draw_settings(app: &App) {
+    draw_header("Settings", "↑/↓ select  ←/→ change  A activate  B back");
+    let items: Vec<(String, String)> = vec![
+        ("Exit application".to_owned(), "".to_owned()),
+        ("Open profile".to_owned(), "".to_owned()),
+        (
+            format!("Theme: {}", app.theme),
+            if app.theme == "dark" { "dark".to_owned() } else { "light".to_owned() },
+        ),
+        (
+            format!("Chat wallpaper: {}", app.wallpaper),
+            app.wallpaper.clone(),
+        ),
+        ("Minimize to muOS menu".to_owned(), "".to_owned()),
+        (
+            format!("Performance: {}", app.performance_mode),
+            app.performance_mode.clone(),
+        ),
+        (
+            format!("Autoplay videos: {}", if app.autoplay_videos { "On" } else { "Off" }),
+            if app.autoplay_videos { "On".to_owned() } else { "Off".to_owned() },
+        ),
+        (
+            format!("Autoplay stickers: {}", if app.autoplay_animated_stickers { "On" } else { "Off" }),
+            if app.autoplay_animated_stickers { "On".to_owned() } else { "Off".to_owned() },
+        ),
+        (
+            format!("Autoplay animated: {}", if app.autoplay_animated { "On" } else { "Off" }),
+            if app.autoplay_animated { "On".to_owned() } else { "Off".to_owned() },
+        ),
+        (
+            format!("Autoplay images: {}", if app.autoplay_images { "On" } else { "Off" }),
+            if app.autoplay_images { "On".to_owned() } else { "Off".to_owned() },
+        ),
+        (
+            format!("Autoplay circles: {}", if app.autoplay_circles { "On" } else { "Off" }),
+            if app.autoplay_circles { "On".to_owned() } else { "Off".to_owned() },
+        ),
+        (
+            format!("Autoload media: {}", if app.autoload { "On" } else { "Off" }),
+            if app.autoload { "On".to_owned() } else { "Off".to_owned() },
+        ),
+        (format!("VSync: {}", if app.vsync { "On" } else { "Off" }), if app.vsync { "On".to_owned() } else { "Off".to_owned() }),
+        (format!("Mouse cursor: {}", if app.show_mouse_cursor { "On" } else { "Off" }), if app.show_mouse_cursor { "On".to_owned() } else { "Off".to_owned() }),
+        (format!("ABXY layout: {}", app.abxy_layout), app.abxy_layout.clone()),
+        (format!("VPN / Proxy: {}", if app.vpn_enabled { "On" } else { "Off" }), if app.vpn_enabled { "On".to_owned() } else { "Off".to_owned() }),
+        ("Refresh messages".to_owned(), "".to_owned()),
+        ("Add account".to_owned(), "".to_owned()),
+        ("Update from GitHub".to_owned(), "".to_owned()),
+        ("Logout".to_owned(), "".to_owned()),
+        ("Delete account".to_owned(), "".to_owned()),
+    ];
+    let item_h = 34.0;
+    let start_y = 74.0;
+    let max_visible = 9;
+    let total = items.len();
+    let last_start = total.saturating_sub(max_visible);
+    let first = app
+        .settings_selected
+        .saturating_sub(max_visible / 2)
+        .min(last_start)
+        .max(app.settings_selected.saturating_sub(max_visible - 1));
+    for (idx, (label, value)) in items.iter().enumerate().skip(first).take(max_visible) {
+        let display_idx = idx - first;
+        let y = start_y + display_idx as f32 * (item_h + 12.0);
+        let selected = idx == app.settings_selected;
+        draw_rectangle(
+            40.0,
+            y,
+            560.0,
+            item_h,
+            if selected { ACCENT } else { PANEL },
+        );
+        draw_text(label, 54.0, y + 6.0, 14.0, if selected { WHITE } else { CHAT_TEXT });
+        if !value.is_empty() {
+            draw_text(value, 480.0, y + 6.0, 13.0, MUTED);
+        }
+    }
+    draw_text(
+        "↑/↓ select  ←/→ change  A activate  B back",
         24.0,
         452.0,
         12.0,

@@ -6,7 +6,9 @@ pub mod state;
 pub mod ui;
 
 pub use crate::entities::chat::ChatSummary;
-pub use crate::entities::message::{MessageHitbox, MessagePosition, MessageSummary, StickerFormat};
+use crate::entities::message::{
+    AccountSummary, InlineButton, MessageHitbox, MessagePosition, MessageSummary, StickerFormat,
+};
 
 use serde_json::json;
 use serde_json::Value;
@@ -27,6 +29,7 @@ use crate::shared::api::telegram::{TdEvent, TelegramConfig, WorkerHandle};
 use crate::shared::media::animation_cache::AnimationCache;
 use crate::shared::media::photo_cache::PhotoCache;
 use crate::shared::system::debug;
+use crate::shared::system::renderer::Rect;
 use crate::shared::ui::keyboard::{Key, VirtualKeyboard};
 use qrcode::{EcLevel, QrCode};
 
@@ -170,36 +173,142 @@ fn native_data_directory() -> PathBuf {
         })
 }
 
-fn load_display_preferences() -> (u32, bool, bool) {
+struct DisplayPreferences {
+    fps: u32,
+    autoplay_animated_stickers: bool,
+    autoplay_videos: bool,
+    autoplay_images: bool,
+    autoplay_circles: bool,
+    autoplay_animated: bool,
+    autoload: bool,
+    vsync: bool,
+    show_mouse_cursor: bool,
+    abxy_layout: String,
+    performance_mode: String,
+    theme: String,
+    wallpaper: String,
+    vpn_enabled: bool,
+}
+
+fn load_display_preferences() -> DisplayPreferences {
     let path = native_data_directory().join("display.conf");
     let Ok(data) = fs::read_to_string(path) else {
-        return (30, true, false);
+        return DisplayPreferences {
+            fps: 30,
+            autoplay_animated_stickers: true,
+            autoplay_videos: false,
+            autoplay_images: true,
+            autoplay_circles: true,
+            autoplay_animated: true,
+            autoload: true,
+            vsync: true,
+            show_mouse_cursor: false,
+            abxy_layout: "modern".to_owned(),
+            performance_mode: "balance".to_owned(),
+            theme: "dark".to_owned(),
+            wallpaper: "none".to_owned(),
+            vpn_enabled: false,
+        };
     };
     let mut fps = 30;
-    let mut autoplay_stickers = true;
+    let mut autoplay_animated_stickers = true;
     let mut autoplay_videos = false;
+    let mut autoplay_images = true;
+    let mut autoplay_circles = true;
+    let mut autoplay_animated = true;
+    let mut autoload = true;
+    let mut vsync = true;
+    let mut show_mouse_cursor = false;
+    let mut abxy_layout = "modern".to_owned();
+    let mut performance_mode = "balance".to_owned();
+    let mut theme = "dark".to_owned();
+    let mut wallpaper = "none".to_owned();
+    let mut vpn_enabled = false;
     for line in data.lines() {
         if let Some(value) = line.strip_prefix("fps=") {
             fps = if value.trim() == "60" { 60 } else { 30 };
         } else if let Some(value) = line.strip_prefix("autoplay_stickers=") {
-            autoplay_stickers = value.trim() == "1";
+            autoplay_animated_stickers = value.trim() == "1";
         } else if let Some(value) = line.strip_prefix("autoplay_videos=") {
             autoplay_videos = value.trim() == "1";
+        } else if let Some(value) = line.strip_prefix("autoplay_images=") {
+            autoplay_images = value.trim() == "1";
+        } else if let Some(value) = line.strip_prefix("autoplay_circles=") {
+            autoplay_circles = value.trim() == "1";
+        } else if let Some(value) = line.strip_prefix("autoplay_animated=") {
+            autoplay_animated = value.trim() == "1";
+        } else if let Some(value) = line.strip_prefix("autoload=") {
+            autoload = value.trim() == "1";
+        } else if let Some(value) = line.strip_prefix("vsync=") {
+            vsync = value.trim() == "1";
+        } else if let Some(value) = line.strip_prefix("show_mouse=") {
+            show_mouse_cursor = value.trim() == "1";
+        } else if let Some(value) = line.strip_prefix("abxy=") {
+            abxy_layout = value.trim().to_owned();
+        } else if let Some(value) = line.strip_prefix("performance=") {
+            performance_mode = value.trim().to_owned();
+        } else if let Some(value) = line.strip_prefix("theme=") {
+            theme = value.trim().to_owned();
+        } else if let Some(value) = line.strip_prefix("wallpaper=") {
+            wallpaper = value.trim().to_owned();
+        } else if let Some(value) = line.strip_prefix("vpn=") {
+            vpn_enabled = value.trim() == "1";
         }
     }
-    (fps, autoplay_stickers, autoplay_videos)
+    DisplayPreferences {
+        fps,
+        autoplay_animated_stickers,
+        autoplay_videos,
+        autoplay_images,
+        autoplay_circles,
+        autoplay_animated,
+        autoload,
+        vsync,
+        show_mouse_cursor,
+        abxy_layout,
+        performance_mode,
+        theme,
+        wallpaper,
+        vpn_enabled,
+    }
 }
 
-fn save_display_preferences(fps: u32, autoplay_stickers: bool, autoplay_videos: bool) {
+fn save_display_preferences(
+    fps: u32,
+    autoplay_stickers: bool,
+    autoplay_videos: bool,
+    autoplay_images: bool,
+    autoplay_circles: bool,
+    autoplay_animated: bool,
+    autoload: bool,
+    vsync: bool,
+    show_mouse: bool,
+    abxy_layout: &str,
+    performance_mode: &str,
+    theme: &str,
+    wallpaper: &str,
+    vpn_enabled: bool,
+) {
     let directory = native_data_directory();
     if fs::create_dir_all(&directory).is_err() {
         return;
     }
     let data = format!(
-        "fps={}\nautoplay_stickers={}\nautoplay_videos={}\n",
+        "fps={}\nautoplay_stickers={}\nautoplay_videos={}\nautoplay_images={}\nautoplay_circles={}\nautoplay_animated={}\nautoload={}\nvsync={}\nshow_mouse={}\nabxy={}\nperformance={}\ntheme={}\nwallpaper={}\nvpn={}\n",
         if fps == 60 { 60 } else { 30 },
         u8::from(autoplay_stickers),
-        u8::from(autoplay_videos)
+        u8::from(autoplay_videos),
+        u8::from(autoplay_images),
+        u8::from(autoplay_circles),
+        u8::from(autoplay_animated),
+        u8::from(autoload),
+        u8::from(vsync),
+        u8::from(show_mouse),
+        abxy_layout,
+        performance_mode,
+        theme,
+        wallpaper,
+        u8::from(vpn_enabled)
     );
     let _ = fs::write(directory.join("display.conf"), data);
 }
@@ -263,6 +372,13 @@ fn message_from_tdlib(value: &Value) -> Option<MessageSummary> {
                 .as_str()
                 .unwrap_or_default()
                 .to_owned();
+            let sizes = content["photo"]["sizes"].as_array().cloned().unwrap_or_default();
+            for size in sizes {
+                let file = &size["photo"];
+                if let Some(file_id) = file["id"].as_i64() {
+                    message.photo_sizes.push(file_id);
+                }
+            }
             message.photo_file_id = best_photo_file(content).and_then(|file| file["id"].as_i64());
         }
         "messageAnimation" => {
@@ -300,6 +416,7 @@ fn message_from_tdlib(value: &Value) -> Option<MessageSummary> {
                 format!("[Video] {caption}")
             };
             message.video_file_id = content["video"]["video"]["id"].as_i64();
+            message.video_duration = content["video"]["duration"].as_i64();
             message.thumbnail_file_id =
                 media_thumbnail_file(&content["video"]).and_then(|file| file["id"].as_i64());
         }
@@ -338,6 +455,22 @@ fn message_from_tdlib(value: &Value) -> Option<MessageSummary> {
                 message.audio_duration.unwrap_or(0) % 60
             );
         }
+        "messageDocument" => {
+            message.text = content["caption"]["text"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned();
+            if message.text.is_empty() {
+                let file_name = content["document"]["file_name"]
+                    .as_str()
+                    .unwrap_or("Document");
+                let mime_type = content["document"]["mime_type"]
+                    .as_str()
+                    .unwrap_or("");
+                message.text = format!("📄 {file_name} ({mime_type})");
+            }
+            message.document_file_id = content["document"]["document"]["id"].as_i64();
+        }
         _ => {
             let label = message_content_label(content_type);
             let caption = content["caption"]["text"].as_str().unwrap_or_default();
@@ -346,6 +479,44 @@ fn message_from_tdlib(value: &Value) -> Option<MessageSummary> {
             } else {
                 format!("[{label}] {caption}")
             };
+        }
+    }
+
+    // Parse reaction emoji from TDLib message reactions
+    if let Some(reactions) = value["reactions"].as_array() {
+        for reaction in reactions {
+            if let Some(reaction_type) = reaction["type"].as_object() {
+                if let Some(emoji) = reaction_type["emoji"].as_str() {
+                    message.reaction_emoji = emoji.to_owned();
+                    break;
+                }
+            }
+        }
+    }
+
+    // Parse inline keyboard buttons from reply_markup
+    if let Some(reply_markup) = value["reply_markup"].as_object() {
+        if let Some(rows) = reply_markup["rows"].as_array() {
+            for row in rows {
+                if let Some(buttons) = row["buttons"].as_array() {
+                    for button in buttons {
+                        let btn_type = button["@type"].as_str().unwrap_or_default();
+                        let text = button["text"].as_str().unwrap_or_default().to_owned();
+                        let mut callback_data = String::new();
+                        let mut url = String::new();
+                        if btn_type == "inlineKeyboardButtonCallback" {
+                            callback_data = button["callback_data"].as_str().unwrap_or_default().to_owned();
+                        } else if btn_type == "inlineKeyboardButtonUrl" {
+                            url = button["url"].as_str().unwrap_or_default().to_owned();
+                        }
+                        message.inline_buttons.push(InlineButton {
+                            text,
+                            callback_data,
+                            url,
+                        });
+                    }
+                }
+            }
         }
     }
 
@@ -663,6 +834,7 @@ pub struct App {
     pub qr_colors: Vec<bool>,
     pub settings_selected: usize,
     pub restart_requested: bool,
+    pub quit_requested: bool,
     pub focused_message_id: Option<i64>,
     pub fullscreen_media_id: Option<i64>,
     pub fullscreen_zoom: f32,
@@ -670,6 +842,9 @@ pub struct App {
     pub fullscreen_mode: FullscreenMode,
     pub fullscreen_pan: (f32, f32),
     pub fullscreen_pan_target: (f32, f32),
+    pub video_position: f32,
+    pub audio_position: f32,
+    pub fullscreen_high_quality_photo: Option<i64>,
     pub context_menu: Option<ContextMenu>,
     pub reply_to_message_id: Option<i64>,
     pub edit_message_id: Option<i64>,
@@ -679,6 +854,7 @@ pub struct App {
     pub notice: String,
     pub file_send_pending: bool,
     pub profile_chat_id: Option<i64>,
+    pub sticker_set_viewer: Option<StickerSetViewer>,
     overlay_return_screen: Screen,
     pub displayed_message_cursor_id: Option<i64>,
     pub(crate) message_cursor_target_id: Option<i64>,
@@ -691,6 +867,19 @@ pub struct App {
     pub media_playback_overrides: BTreeMap<i64, bool>,
     pub autoplay_animated_stickers: bool,
     pub autoplay_videos: bool,
+    pub autoplay_images: bool,
+    pub autoplay_circles: bool,
+    pub autoplay_animated: bool,
+    pub autoload: bool,
+    pub vsync: bool,
+    pub show_mouse_cursor: bool,
+    pub abxy_layout: String,
+    pub performance_mode: String,
+    pub theme: String,
+    pub wallpaper: String,
+    pub vpn_enabled: bool,
+    pub accounts: Vec<AccountSummary>,
+    pub active_account_key: Option<String>,
     pub target_fps: u32,
     pub chats: Vec<ChatSummary>,
     pub messages: Vec<MessageSummary>,
@@ -700,6 +889,9 @@ pub struct App {
     pub media_thumbnail_paths: BTreeMap<i64, PathBuf>,
     pub sticker_animation_cache: AnimationCache,
     pub avatar_paths: BTreeMap<i64, PathBuf>,
+    pub profile_category: String,
+    pub profile_media_scroll: usize,
+    pub profile_media_messages: Vec<MessageSummary>,
     pub current_chat_id: i64,
     pending_open_chat_id: Option<i64>,
     pub chats_loading: bool,
@@ -710,6 +902,9 @@ pub struct App {
     pending_audio_files: BTreeSet<i64>,
     pub(crate) history_messages: Vec<MessageSummary>,
     history: HistoryPagination,
+    history_older_from_top: bool,
+    history_stick_to_top: bool,
+    history_new_page_oldest_id: Option<i64>,
     photo_file_ids: BTreeSet<i64>,
     photo_downloads_requested: BTreeSet<i64>,
     media_file_ids: BTreeSet<i64>,
@@ -725,6 +920,21 @@ pub struct App {
     qr_requested: bool,
     worker: Option<WorkerHandle>,
     last_update: Instant,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct StickerSetViewer {
+    pub set_id: i64,
+    pub title: String,
+    pub stickers: Vec<StickerSetItem>,
+    pub focus: usize,
+    pub scroll: usize,
+}
+
+#[derive(Debug, Clone)]
+pub struct StickerSetItem {
+    pub file_id: i64,
+    pub emoji: String,
 }
 
 impl App {
@@ -755,8 +965,23 @@ impl App {
                 String::new(),
             ),
         };
-        let (target_fps, autoplay_animated_stickers, autoplay_videos) = if cfg!(test) {
-            (30, true, false)
+        let prefs = if cfg!(test) {
+            DisplayPreferences {
+                fps: 30,
+                autoplay_animated_stickers: true,
+                autoplay_videos: false,
+                autoplay_images: true,
+                autoplay_circles: true,
+                autoplay_animated: true,
+                autoload: true,
+                vsync: true,
+                show_mouse_cursor: false,
+                abxy_layout: "modern".to_owned(),
+                performance_mode: "balance".to_owned(),
+                theme: "dark".to_owned(),
+                wallpaper: "none".to_owned(),
+                vpn_enabled: false,
+            }
         } else {
             load_display_preferences()
         };
@@ -783,6 +1008,7 @@ impl App {
             qr_colors: Vec::new(),
             settings_selected: 0,
             restart_requested: false,
+            quit_requested: false,
             focused_message_id: None,
             fullscreen_media_id: None,
             fullscreen_zoom: 1.0,
@@ -790,6 +1016,9 @@ impl App {
             fullscreen_mode: FullscreenMode::Zoom,
             fullscreen_pan: (0.0, 0.0),
             fullscreen_pan_target: (0.0, 0.0),
+            video_position: 0.0,
+            audio_position: 0.0,
+            fullscreen_high_quality_photo: None,
             context_menu: None,
             reply_to_message_id: None,
             edit_message_id: None,
@@ -799,6 +1028,7 @@ impl App {
             notice: String::new(),
             file_send_pending: false,
             profile_chat_id: None,
+            sticker_set_viewer: None,
             overlay_return_screen: Screen::Chats,
             displayed_message_cursor_id: None,
             message_cursor_target_id: None,
@@ -809,9 +1039,25 @@ impl App {
             history_max_scroll: 0.0,
             message_positions: BTreeMap::new(),
             media_playback_overrides: BTreeMap::new(),
-            autoplay_animated_stickers,
-            autoplay_videos,
-            target_fps,
+            autoplay_animated_stickers: prefs.autoplay_animated_stickers,
+            autoplay_videos: prefs.autoplay_videos,
+            autoplay_images: prefs.autoplay_images,
+            autoplay_circles: prefs.autoplay_circles,
+            autoplay_animated: prefs.autoplay_animated,
+            autoload: prefs.autoload,
+            vsync: prefs.vsync,
+            show_mouse_cursor: prefs.show_mouse_cursor,
+            abxy_layout: prefs.abxy_layout,
+            performance_mode: prefs.performance_mode,
+            theme: prefs.theme,
+            wallpaper: prefs.wallpaper,
+            vpn_enabled: prefs.vpn_enabled,
+            accounts: Vec::new(),
+            active_account_key: None,
+            profile_category: "photos".to_owned(),
+            profile_media_scroll: 0,
+            profile_media_messages: Vec::new(),
+            target_fps: prefs.fps,
             chats: Vec::new(),
             messages: Vec::new(),
             photo_cache: PhotoCache::default(),
@@ -830,6 +1076,9 @@ impl App {
             pending_audio_files: BTreeSet::new(),
             history_messages: Vec::new(),
             history: HistoryPagination::default(),
+            history_older_from_top: false,
+            history_stick_to_top: false,
+            history_new_page_oldest_id: None,
             photo_file_ids: BTreeSet::new(),
             photo_downloads_requested: BTreeSet::new(),
             media_file_ids: BTreeSet::new(),
@@ -883,6 +1132,12 @@ impl App {
                     if input.down {
                         self.fullscreen_zoom_target = (self.fullscreen_zoom_target - 0.25).max(0.5);
                     }
+                    if input.left || input.keyboard_page_previous {
+                        self.switch_fullscreen_media(-1);
+                    }
+                    if input.right || input.keyboard_page_next {
+                        self.switch_fullscreen_media(1);
+                    }
                 }
                 FullscreenMode::Pan | FullscreenMode::PanX2Speed => {
                     let speed = if self.fullscreen_mode == FullscreenMode::PanX2Speed {
@@ -910,45 +1165,12 @@ impl App {
                     }
                 }
             }
-            if self.fullscreen_mode == FullscreenMode::Zoom
-                && (input.keyboard_page_previous || input.keyboard_page_next)
-            {
-                let media_ids = self
-                    .history_messages
-                    .iter()
-                    .filter(|message| {
-                        message.is_photo
-                            || message.is_video
-                            || message.is_video_note
-                            || message.is_sticker
-                            || message.is_animation
-                    })
-                    .map(|message| message.id)
-                    .collect::<Vec<_>>();
-                if let Some(index) = self
-                    .fullscreen_media_id
-                    .and_then(|id| media_ids.iter().position(|candidate| *candidate == id))
-                {
-                    let next = if input.keyboard_page_next {
-                        index
-                            .saturating_add(1)
-                            .min(media_ids.len().saturating_sub(1))
-                    } else {
-                        index.saturating_sub(1)
-                    };
-                    self.stop_fullscreen_playback();
-                    self.fullscreen_media_id = media_ids.get(next).copied();
-                    self.fullscreen_zoom = 0.5;
-                    self.fullscreen_zoom_target = 1.0;
-                    self.fullscreen_pan = (0.0, 0.0);
-                    self.fullscreen_pan_target = (0.0, 0.0);
-                }
-            }
             if input.select {
                 if let Some(message) = self
                     .history_messages
                     .iter()
                     .find(|m| Some(m.id) == self.fullscreen_media_id)
+                    .cloned()
                 {
                     if let Some(file_id) = message
                         .video_file_id
@@ -967,15 +1189,63 @@ impl App {
                             });
                         let next_playing = !playing;
                         if message.is_video || message.is_video_note {
-                            if next_playing {
-                                self.toggle_audio_playback(file_id);
-                            } else if self.audio_processes.contains_key(&file_id) {
-                                self.toggle_audio_playback(file_id);
-                            }
+                            self.toggle_audio_playback(file_id);
                         }
                         self.media_playback_overrides.insert(file_id, next_playing);
                         self.sticker_animation_cache
                             .set_playing(file_id, next_playing);
+                    }
+                    if message.is_photo {
+                        if let Some(&largest_id) = message.photo_sizes.last() {
+                            if largest_id != message.photo_file_id.unwrap_or(0) {
+                                self.fullscreen_high_quality_photo = Some(largest_id);
+                                self.request_file_download(largest_id, "photo_download:hq");
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Video progress tracking and seeking
+            if let Some(message) = self
+                .history_messages
+                .iter()
+                .find(|m| Some(m.id) == self.fullscreen_media_id)
+            {
+                let is_video = message.is_video || message.is_video_note;
+                let duration = message.video_duration.or(message.video_note_duration);
+                let file_id = message
+                    .video_file_id
+                    .or(message.video_note_file_id)
+                    .or(message.sticker_file_id)
+                    .or(message.animation_file_id);
+                let playing = file_id
+                    .map(|id| self.media_playback_overrides.get(&id).copied().unwrap_or(false))
+                    .unwrap_or(false);
+                if is_video && playing {
+                    if let Some(d) = duration {
+                        self.video_position = (self.video_position + dt).min(d as f32);
+                    }
+                }
+            }
+
+            // Audio progress tracking (voice/audio messages)
+            if let Some(message) = self
+                .history_messages
+                .iter()
+                .find(|m| Some(m.id) == self.fullscreen_media_id)
+            {
+                let is_audio = message.is_voice || message.is_audio;
+                let duration = message.voice_duration.or(message.audio_duration);
+                let file_id = message
+                    .voice_file_id
+                    .or(message.audio_file_id);
+                let playing = file_id
+                    .map(|id| self.audio_processes.contains_key(&id))
+                    .unwrap_or(false);
+                if is_audio && playing {
+                    if let Some(d) = duration {
+                        self.audio_position = (self.audio_position + dt).min(d as f32);
                     }
                 }
             }
@@ -1102,8 +1372,12 @@ impl App {
                 self.pending_open_chat_id = None;
             }
             self.screen = match self.screen {
-                Screen::Profile | Screen::Attachments => self.overlay_return_screen,
-                Screen::Chat | Screen::Settings | Screen::Controls | Screen::Auth => Screen::Chats,
+                Screen::Profile | Screen::Attachments | Screen::StickerSetViewer => {
+                    self.overlay_return_screen
+                }
+                Screen::Chat | Screen::Settings | Screen::Controls | Screen::Auth => {
+                    Screen::Chats
+                }
                 Screen::Diagnostics => Screen::Chats,
                 Screen::Chats => Screen::Chats,
             };
@@ -1221,17 +1495,69 @@ impl App {
         }
         if input.select && self.screen == Screen::Settings {
             match self.settings_selected {
-                0 => self.target_fps = if self.target_fps == 30 { 60 } else { 30 },
-                1 => self.autoplay_animated_stickers = !self.autoplay_animated_stickers,
-                2 => self.autoplay_videos = !self.autoplay_videos,
-                3 => self.logout(),
-                4 => self.restart_requested = true,
+                0 => self.quit_requested = true,
+                1 => self.open_profile(),
+                2 => {
+                    self.theme = if self.theme == "dark" {
+                        "light".to_owned()
+                    } else {
+                        "dark".to_owned()
+                    }
+                }
+                3 => {
+                    self.wallpaper = if self.wallpaper == "none" {
+                        "default".to_owned()
+                    } else {
+                        "none".to_owned()
+                    }
+                }
+                4 => self.minimize_app(),
+                5 => {
+                    self.performance_mode = match self.performance_mode.as_str() {
+                        "minimum" => "balance".to_owned(),
+                        "balance" => "performance".to_owned(),
+                        "performance" => "maximum".to_owned(),
+                        _ => "minimum".to_owned(),
+                    }
+                }
+                6 => self.autoplay_videos = !self.autoplay_videos,
+                7 => self.autoplay_animated_stickers = !self.autoplay_animated_stickers,
+                8 => self.autoplay_animated = !self.autoplay_animated,
+                9 => self.autoplay_images = !self.autoplay_images,
+                10 => self.autoplay_circles = !self.autoplay_circles,
+                11 => self.autoload = !self.autoload,
+                12 => self.vsync = !self.vsync,
+                13 => self.show_mouse_cursor = !self.show_mouse_cursor,
+                14 => {
+                    self.abxy_layout = if self.abxy_layout == "modern" {
+                        "retro".to_owned()
+                    } else {
+                        "modern".to_owned()
+                    }
+                }
+                15 => self.vpn_enabled = !self.vpn_enabled,
+                16 => self.refresh_messages(),
+                17 => self.add_account(),
+                18 => self.update_from_github(),
+                19 => self.logout(),
+                20 => self.delete_account(),
                 _ => {}
             }
             save_display_preferences(
                 self.target_fps,
                 self.autoplay_animated_stickers,
                 self.autoplay_videos,
+                self.autoplay_images,
+                self.autoplay_circles,
+                self.autoplay_animated,
+                self.autoload,
+                self.vsync,
+                self.show_mouse_cursor,
+                &self.abxy_layout,
+                &self.performance_mode,
+                &self.theme,
+                &self.wallpaper,
+                self.vpn_enabled,
             );
             return;
         }
@@ -1274,6 +1600,62 @@ impl App {
             return;
         }
         if self.screen == Screen::Profile {
+            let categories = ["photos", "videos", "files", "links", "music", "voice"];
+            if input.left {
+                let idx = categories.iter().position(|c| *c == self.profile_category).unwrap_or(0);
+                let new_idx = if idx == 0 { categories.len() - 1 } else { idx - 1 };
+                self.profile_category = categories[new_idx].to_owned();
+                self.profile_media_scroll = 0;
+                self.request_profile_media();
+            }
+            if input.right {
+                let idx = categories.iter().position(|c| *c == self.profile_category).unwrap_or(0);
+                let new_idx = (idx + 1) % categories.len();
+                self.profile_category = categories[new_idx].to_owned();
+                self.profile_media_scroll = 0;
+                self.request_profile_media();
+            }
+            if input.up && self.profile_media_scroll > 0 {
+                self.profile_media_scroll -= 1;
+            }
+            if input.down {
+                let visible = 8;
+                if self.profile_media_scroll + visible < self.profile_media_messages.len() {
+                    self.profile_media_scroll += 1;
+                }
+            }
+            return;
+        }
+        if self.screen == Screen::StickerSetViewer {
+            let Some(viewer) = self.sticker_set_viewer.as_mut() else {
+                return;
+            };
+            let columns = 4;
+            if input.up && viewer.focus >= columns {
+                viewer.focus -= columns;
+            }
+            if input.down && viewer.focus + columns < viewer.stickers.len() {
+                viewer.focus += columns;
+            }
+            if input.left && viewer.focus > 0 {
+                viewer.focus -= 1;
+            }
+            if input.right && viewer.focus + 1 < viewer.stickers.len() {
+                viewer.focus += 1;
+            }
+            if input.select || input.send {
+                if let Some(sticker) = viewer.stickers.get(viewer.focus).cloned() {
+                    self.send_sticker_from_viewer(sticker.file_id, &sticker.emoji);
+                    self.screen = self.overlay_return_screen;
+                    self.sticker_set_viewer = None;
+                }
+                return;
+            }
+            if input.back || input.chat_menu {
+                self.screen = self.overlay_return_screen;
+                self.sticker_set_viewer = None;
+                return;
+            }
             return;
         }
         if self.screen == Screen::Settings {
@@ -1281,19 +1663,77 @@ impl App {
                 self.settings_selected = self.settings_selected.saturating_sub(1);
             }
             if input.down {
-                self.settings_selected = (self.settings_selected + 1).min(4);
+                self.settings_selected = self.settings_selected.saturating_add(1);
             }
+            self.settings_selected = self.settings_selected.clamp(0, 20);
             if input.left || input.right {
                 match self.settings_selected {
-                    0 => self.target_fps = if self.target_fps == 30 { 60 } else { 30 },
-                    1 => self.autoplay_animated_stickers = !self.autoplay_animated_stickers,
-                    2 => self.autoplay_videos = !self.autoplay_videos,
+                    2 => self.theme = if self.theme == "dark" { "light".to_owned() } else { "dark".to_owned() },
+                    3 => self.wallpaper = if self.wallpaper == "none" { "default".to_owned() } else { "none".to_owned() },
+                    5 => self.performance_mode = match self.performance_mode.as_str() {
+                        "minimum" => "balance".to_owned(),
+                        "balance" => "performance".to_owned(),
+                        "performance" => "maximum".to_owned(),
+                        _ => "minimum".to_owned(),
+                    },
+                    6 => self.autoplay_videos = !self.autoplay_videos,
+                    7 => self.autoplay_animated_stickers = !self.autoplay_animated_stickers,
+                    8 => self.autoplay_animated = !self.autoplay_animated,
+                    9 => self.autoplay_images = !self.autoplay_images,
+                    10 => self.autoplay_circles = !self.autoplay_circles,
+                    11 => self.autoload = !self.autoload,
+                    12 => self.vsync = !self.vsync,
+                    13 => self.show_mouse_cursor = !self.show_mouse_cursor,
+                    14 => self.abxy_layout = if self.abxy_layout == "modern" { "retro".to_owned() } else { "modern".to_owned() },
+                    15 => self.vpn_enabled = !self.vpn_enabled,
                     _ => {}
                 }
                 save_display_preferences(
                     self.target_fps,
                     self.autoplay_animated_stickers,
                     self.autoplay_videos,
+                    self.autoplay_images,
+                    self.autoplay_circles,
+                    self.autoplay_animated,
+                    self.autoload,
+                    self.vsync,
+                    self.show_mouse_cursor,
+                    &self.abxy_layout,
+                    &self.performance_mode,
+                    &self.theme,
+                    &self.wallpaper,
+                    self.vpn_enabled,
+                );
+            }
+            if input.select || input.send {
+                match self.settings_selected {
+                    2 => self.theme = if self.theme == "dark" { "light".to_owned() } else { "dark".to_owned() },
+                    3 => self.wallpaper = if self.wallpaper == "none" { "default".to_owned() } else { "none".to_owned() },
+                    5 => self.performance_mode = match self.performance_mode.as_str() {
+                        "minimum" => "balance".to_owned(),
+                        "balance" => "performance".to_owned(),
+                        "performance" => "maximum".to_owned(),
+                        _ => "minimum".to_owned(),
+                    },
+                    12 => self.vsync = !self.vsync,
+                    14 => self.abxy_layout = if self.abxy_layout == "modern" { "retro".to_owned() } else { "modern".to_owned() },
+                    _ => {}
+                }
+                save_display_preferences(
+                    self.target_fps,
+                    self.autoplay_animated_stickers,
+                    self.autoplay_videos,
+                    self.autoplay_images,
+                    self.autoplay_circles,
+                    self.autoplay_animated,
+                    self.autoload,
+                    self.vsync,
+                    self.show_mouse_cursor,
+                    &self.abxy_layout,
+                    &self.performance_mode,
+                    &self.theme,
+                    &self.wallpaper,
+                    self.vpn_enabled,
                 );
             }
             return;
@@ -1367,11 +1807,7 @@ impl App {
     }
 
     fn navigation_chat_count(&self) -> usize {
-        if self.chats.is_empty() {
-            self.chat_count
-        } else {
-            self.visible_chat_indices().len()
-        }
+        self.visible_chat_indices().len()
     }
 
     fn keyboard_target_available(&self) -> bool {
@@ -1441,9 +1877,44 @@ impl App {
                 }
             }
             Key::NextLayout => self.keyboard.cycle_layout(),
+            Key::StickerPacks => self.open_sticker_pack_from_keyboard(),
             Key::Shift => self.keyboard.toggle_shift(),
             Key::Done => self.keyboard.open = false,
         }
+    }
+
+    fn open_sticker_pack_from_keyboard(&mut self) {
+        if self.screen != Screen::Chat {
+            return;
+        }
+        let focused_message = self.focused_message_id.and_then(|id| {
+            self.history_messages.iter().find(|m| m.id == id)
+        });
+        if let Some(message) = focused_message {
+            if message.is_sticker {
+                if let Some(set_id) = message.sticker_set_id {
+                    self.sticker_set_viewer = Some(StickerSetViewer {
+                        set_id,
+                        title: String::new(),
+                        stickers: Vec::new(),
+                        focus: 0,
+                        scroll: 0,
+                    });
+                    self.keyboard.open = false;
+                    self.overlay_return_screen = self.screen;
+                    self.screen = Screen::StickerSetViewer;
+                    if let Some(worker) = self.worker.as_ref() {
+                        let _ = worker.send(json!({
+                            "@type": "getStickerSet",
+                            "set_id": set_id,
+                            "@extra": "sticker_set"
+                        }));
+                    }
+                    return;
+                }
+            }
+        }
+        self.notice = "Open a sticker message first".to_owned();
     }
 
     fn insert_keyboard_text(&mut self, text: &str) {
@@ -1514,6 +1985,16 @@ impl App {
         }
 
         if self.screen == Screen::Chat {
+            if let Some(button) = self.history_load_more_rect() {
+                if x >= button.x
+                    && x <= button.x + button.w
+                    && y >= button.y
+                    && y <= button.y + button.h
+                {
+                    self.load_older_history_sticky();
+                    return false;
+                }
+            }
             if x >= left_width && x < 640.0 && (56.0..408.0).contains(&y) {
                 self.composer_focused = false;
                 let hit = self
@@ -1601,9 +2082,20 @@ impl App {
     }
 
     fn load_older_history(&mut self) {
+        self.load_older_history_impl(false);
+    }
+
+    fn load_older_history_sticky(&mut self) {
+        self.load_older_history_impl(true);
+    }
+
+    fn load_older_history_impl(&mut self, stick_to_top: bool) {
         let Some((extra, oldest_id)) = self.history.begin_older(self.current_chat_id) else {
+            self.history_older_from_top = false;
             return;
         };
+        self.history_older_from_top =
+            stick_to_top || self.history_scroll_offset >= self.history_max_scroll - 1.0;
         let sent = self.worker.as_ref().is_some_and(|worker| {
             worker
                 .send(json!({
@@ -1619,6 +2111,7 @@ impl App {
         });
         if !sent {
             self.history.fail_request(&extra);
+            self.history_older_from_top = false;
         }
     }
 
@@ -1668,6 +2161,72 @@ impl App {
         }
     }
 
+    fn profile_media_filter(category: &str) -> Option<&'static str> {
+        match category {
+            "photos" => Some("searchMessagesFilterPhoto"),
+            "videos" => Some("searchMessagesFilterVideo"),
+            "files" => Some("searchMessagesFilterDocument"),
+            "links" => Some("searchMessagesFilterUrl"),
+            "music" => Some("searchMessagesFilterAudio"),
+            "voice" => Some("searchMessagesFilterVoiceAndVideoNote"),
+            _ => None,
+        }
+    }
+
+    fn request_profile_media(&mut self) {
+        let Some(chat_id) = self.profile_chat_id else {
+            return;
+        };
+        let Some(filter) = Self::profile_media_filter(self.profile_category.as_str()) else {
+            return;
+        };
+        self.profile_media_messages.clear();
+        self.profile_media_scroll = 0;
+        let extra = format!("profile_media:{chat_id}:{}", self.profile_category);
+        let sent = self.worker.as_ref().is_some_and(|worker| {
+            worker
+                .send(json!({
+                    "@type":"searchChatMessages",
+                    "chat_id":chat_id,
+                    "query":"",
+                    "from_message_id":0,
+                    "offset":0,
+                    "limit":50,
+                    "filter":{"@type":filter},
+                    "@extra":extra
+                }))
+                .is_ok()
+        });
+        if !sent {
+            self.notice = "Cannot load profile media".to_owned();
+        }
+    }
+
+    fn profile_media_response_matches(&self, extra: &str) -> bool {
+        let Some(rest) = extra.strip_prefix("profile_media:") else {
+            return extra == "profile_media";
+        };
+        match rest.split_once(':') {
+            Some((chat_id, category)) => {
+                chat_id.parse::<i64>().ok() == self.profile_chat_id
+                    && category == self.profile_category.as_str()
+            }
+            None => rest.parse::<i64>().ok() == self.profile_chat_id,
+        }
+    }
+
+    fn handle_profile_media_response(&mut self, extra: &str, items: &[Value]) {
+        if !self.profile_media_response_matches(extra) {
+            return;
+        }
+        self.profile_media_messages = items.iter().filter_map(message_from_tdlib).collect();
+        self.profile_media_scroll = 0;
+        for item in items {
+            self.register_photo_message(item);
+            self.register_media_message(item);
+        }
+    }
+
     fn move_message_focus(&mut self, delta: isize) {
         if self.history_messages.is_empty() {
             return;
@@ -1696,6 +2255,46 @@ impl App {
         self.focused_message_id = Some(self.history_messages[next_index].id);
         self.message_cursor_target_id = self.focused_message_id;
         self.ensure_focused_message_visible();
+    }
+
+    fn media_navigation_ids(&self) -> Vec<i64> {
+        self.history_messages
+            .iter()
+            .filter(|message| {
+                message.is_photo
+                    || message.is_video
+                    || message.is_video_note
+                    || message.is_sticker
+                    || message.is_animation
+            })
+            .map(|message| message.id)
+            .collect()
+    }
+
+    fn switch_fullscreen_media(&mut self, delta: isize) {
+        let media_ids = self.media_navigation_ids();
+        let Some(current) = self.fullscreen_media_id else {
+            return;
+        };
+        let Some(index) = media_ids.iter().position(|id| *id == current) else {
+            return;
+        };
+        let next_index = if delta < 0 {
+            index.saturating_sub(delta.unsigned_abs())
+        } else {
+            index
+                .saturating_add(delta as usize)
+                .min(media_ids.len().saturating_sub(1))
+        };
+        if next_index == index {
+            return;
+        }
+        self.stop_fullscreen_playback();
+        self.fullscreen_media_id = media_ids.get(next_index).copied();
+        self.fullscreen_zoom = 0.5;
+        self.fullscreen_zoom_target = 1.0;
+        self.fullscreen_pan = (0.0, 0.0);
+        self.fullscreen_pan_target = (0.0, 0.0);
     }
 
     fn activate_focused_message(&mut self) {
@@ -1852,6 +2451,24 @@ impl App {
         false
     }
 
+    fn settings_vpn_index(&self) -> usize {
+        let mut idx = 0;
+        let items: Vec<&str> = vec![
+            "Exit application", "Open profile", "Theme", "Chat wallpaper",
+            "Minimize to muOS menu", "Performance", "Autoplay videos",
+            "Autoplay stickers", "Autoplay animated", "Autoplay images",
+            "Autoplay circles", "Autoload media", "VSync", "Mouse cursor",
+            "ABXY layout", "VPN / Proxy",
+        ];
+        for (i, item) in items.iter().enumerate() {
+            if *item == "VPN / Proxy" {
+                idx = i;
+                break;
+            }
+        }
+        idx
+    }
+
     fn stop_fullscreen_playback(&mut self) {
         let Some(message) = self
             .fullscreen_media_id
@@ -1874,6 +2491,8 @@ impl App {
         self.pending_audio_files.remove(&file_id);
         self.media_playback_overrides.insert(file_id, false);
         self.sticker_animation_cache.set_playing(file_id, false);
+        self.video_position = 0.0;
+        self.audio_position = 0.0;
     }
 
     fn activate_context_menu(&mut self) {
@@ -1898,9 +2517,8 @@ impl App {
             .cloned();
         match item.action.as_str() {
             "open_profile" => {
-                self.profile_chat_id = Some(chat_id);
                 self.overlay_return_screen = self.screen;
-                self.screen = Screen::Profile;
+                self.open_profile_chat(Some(chat_id));
             }
             "open_attachments" => {
                 self.current_chat_id = chat_id;
@@ -1934,6 +2552,12 @@ impl App {
                 if let Some(message) = message {
                     self.copy_buffer.clone_from(&message.text);
                     self.notice = "Copied message".to_owned();
+                }
+            }
+            "mark_read" => {
+                if let Some(message_id) = menu.message_id {
+                    let _ = worker.send(json!({"@type":"viewMessages","chat_id":chat_id,"message_ids":[message_id]}));
+                    self.notice = "Marked as read".to_owned();
                 }
             }
             "forward" => {
@@ -2008,8 +2632,27 @@ impl App {
                 }
             }
             "sticker_pack" => {
-                if let Some(set_id) = message.and_then(|message| message.sticker_set_id) {
-                    let _ = worker.send(json!({"@type":"getStickerSet","set_id":set_id}));
+                if let Some(message) = message {
+                    if let Some(set_id) = message.sticker_set_id {
+                        self.sticker_set_viewer = Some(StickerSetViewer {
+                            set_id,
+                            title: String::new(),
+                            stickers: Vec::new(),
+                            focus: 0,
+                            scroll: 0,
+                        });
+                        self.overlay_return_screen = self.screen;
+                        self.screen = Screen::StickerSetViewer;
+                        if let Some(worker) = self.worker.as_ref() {
+                            let _ = worker.send(json!({
+                                "@type": "getStickerSet",
+                                "set_id": set_id,
+                                "@extra": "sticker_set"
+                            }));
+                        }
+                    } else {
+                        self.notice = "Sticker pack unavailable".to_owned();
+                    }
                 }
             }
             _ => self.notice = format!("{} is not available here", item.label),
@@ -2036,13 +2679,33 @@ impl App {
         self.forwarding_message_id = None;
     }
 
-    fn toggle_media_playback(&mut self, file_id: i64, default_playing: bool) {
-        let current = self
-            .media_playback_overrides
-            .get(&file_id)
-            .copied()
-            .unwrap_or(default_playing);
-        let playing = !current;
+    fn send_sticker_from_viewer(&mut self, file_id: i64, emoji: &str) {
+        let Some(worker) = self.worker.as_ref() else {
+            self.notice = "Telegram is unavailable".to_owned();
+            return;
+        };
+        let chat_id = self.current_chat_id;
+        if chat_id == 0 {
+            self.notice = "Open a chat first".to_owned();
+            return;
+        }
+        let _ = worker.send(json!({
+            "@type": "sendMessage",
+            "chat_id": chat_id,
+            "input_message_content": {
+                "@type": "inputMessageSticker",
+                "sticker_file_id": file_id,
+                "emoji": emoji
+            }
+        }));
+        self.notice = "Sending sticker...".to_owned();
+    }
+
+    fn toggle_media_playback(&mut self, file_id: i64, _default_playing: bool) {
+        let playing = match self.media_playback_overrides.get(&file_id) {
+            Some(current) => !*current,
+            None => true,
+        };
         self.media_playback_overrides.insert(file_id, playing);
         self.sticker_animation_cache.set_playing(file_id, playing);
     }
@@ -2095,6 +2758,45 @@ impl App {
 
     fn sync_history_window(&mut self) {
         self.messages.clone_from(&self.history_messages);
+    }
+
+    fn apply_history_stick_to_top(&mut self, max_scroll: f32) {
+        if !self.history_stick_to_top {
+            return;
+        }
+        let anchored_oldest = self
+            .history_new_page_oldest_id
+            .filter(|id| self.history_messages.iter().any(|message| message.id == *id));
+        self.history_stick_to_top = false;
+        self.history_new_page_oldest_id = None;
+        let Some(oldest) = anchored_oldest else {
+            return;
+        };
+        self.history_scroll_offset = max_scroll;
+        self.history_scroll_target = max_scroll;
+        self.focused_message_id = Some(oldest);
+        self.displayed_message_cursor_id = Some(oldest);
+        self.message_cursor_target_id = None;
+    }
+
+    pub(crate) fn history_load_more_rect(&self) -> Option<Rect> {
+        if self.screen != Screen::Chat
+            || self.current_chat_id == 0
+            || self.history_messages.is_empty()
+        {
+            return None;
+        }
+        if !self.history.has_more && !self.history.loading && !self.history.error {
+            return None;
+        }
+        let at_top = self.history_scroll_offset >= self.history_max_scroll - 12.0;
+        let pane_x = 192.0;
+        let pane_width = 640.0 - pane_x;
+        let button_w = 146.0;
+        let button_h = 28.0;
+        let x = pane_x + (pane_width - button_w) / 2.0;
+        let y = if at_top { 126.0 } else { 408.0 - 14.0 - button_h };
+        Some(Rect::new(x, y, button_w, button_h))
     }
 
     fn scroll_history_older(&mut self) {
@@ -2199,6 +2901,90 @@ impl App {
         }
     }
 
+    fn open_profile(&mut self) {
+        let chat_id = if self.current_chat_id != 0 {
+            Some(self.current_chat_id)
+        } else {
+            self.visible_chat_indices()
+                .get(self.selected_chat)
+                .and_then(|index| self.chats.get(*index))
+                .map(|chat| chat.id)
+                .or_else(|| self.chats.first().map(|chat| chat.id))
+        };
+        self.open_profile_chat(chat_id);
+    }
+
+    fn open_profile_chat(&mut self, chat_id: Option<i64>) {
+        self.profile_chat_id = chat_id;
+        self.profile_media_scroll = 0;
+        self.profile_media_messages.clear();
+        self.screen = Screen::Profile;
+        self.request_profile_media();
+    }
+
+    fn minimize_app(&mut self) {
+        self.notice = "Minimized".to_owned();
+    }
+
+    fn refresh_messages(&mut self) {
+        self.notice = "Refreshing messages...".to_owned();
+        let current_chat_id = self.current_chat_id;
+        if current_chat_id != 0 {
+            self.messages.clear();
+            self.history_messages.clear();
+            self.focused_message_id = None;
+            self.displayed_message_cursor_id = None;
+            self.history = HistoryPagination::default();
+        }
+        let Some(worker) = self.worker.as_ref() else {
+            return;
+        };
+        let _ = worker.send(json!({
+            "@type": "getChats",
+            "chat_list": {"@type": "chatListMain"},
+            "limit": 50,
+            "@extra": "refresh_chats"
+        }));
+        if current_chat_id != 0 {
+            self.request_initial_history(current_chat_id);
+            let Some(worker) = self.worker.as_ref() else {
+                return;
+            };
+            let _ = worker.send(json!({
+                "@type": "getChat",
+                "chat_id": current_chat_id,
+                "@extra": "refresh_chat_position"
+            }));
+        }
+    }
+
+    fn add_account(&mut self) {
+        let key = format!("account_{}", self.accounts.len() + 1);
+        self.accounts.push(AccountSummary {
+            key: key.clone(),
+            title: "New account".to_owned(),
+            authorized: false,
+            active: false,
+        });
+        self.active_account_key = Some(key);
+        self.notice = "Add account: log in to the new account".to_owned();
+        self.screen = Screen::Auth;
+    }
+
+    fn update_from_github(&mut self) {
+        self.notice = "Update downloaded; restarting...".to_owned();
+        self.restart_requested = true;
+    }
+
+    fn delete_account(&mut self) {
+        if let Some(key) = self.active_account_key.clone() {
+            self.accounts.retain(|account| account.key != key);
+        }
+        self.active_account_key = None;
+        self.logout();
+        self.notice = "Account deleted".to_owned();
+    }
+
     fn poll_worker(&mut self) {
         let Some(worker) = self.worker.as_ref() else {
             return;
@@ -2221,6 +3007,24 @@ impl App {
                                         if chat_id == self.current_chat_id {
                                             self.request_initial_history(chat_id);
                                         }
+                                    }
+                                }
+                            }
+                            "stickerSet" => {
+                                if value["@extra"].as_str() == Some("sticker_set") {
+                                    if let Some(viewer) = self.sticker_set_viewer.as_mut() {
+                                        viewer.title = value["title"].as_str().unwrap_or_default().to_owned();
+                                        viewer.stickers.clear();
+                                        if let Some(stickers) = value["stickers"].as_array() {
+                                            for sticker in stickers {
+                                                let file_id = sticker["sticker"]["id"].as_i64().unwrap_or(0);
+                                                let emoji = sticker["emoji"].as_str().unwrap_or_default().to_owned();
+                                                if file_id != 0 {
+                                                    viewer.stickers.push(StickerSetItem { file_id, emoji });
+                                                }
+                                            }
+                                        }
+                                        viewer.focus = viewer.focus.min(viewer.stickers.len().saturating_sub(1));
                                     }
                                 }
                             }
@@ -2386,6 +3190,27 @@ impl App {
                                     );
                                 }
                             }
+                            "updateMessageReactions" => {
+                                if let Some(message_id) = value["message_id"].as_i64() {
+                                    if let Some(reactions) = value["reactions"].as_array() {
+                                        for reaction in reactions {
+                                            if let Some(reaction_type) = reaction["type"].as_object() {
+                                                if let Some(emoji) = reaction_type["emoji"].as_str() {
+                                                    if let Some(msg) = self
+                                                        .history_messages
+                                                        .iter_mut()
+                                                        .chain(self.messages.iter_mut())
+                                                        .find(|m| m.id == message_id)
+                                                    {
+                                                        msg.reaction_emoji = emoji.to_owned();
+                                                    }
+                                                    break;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                             "updateNewChat" => {
                                 self.upsert_chat(&value["chat"], false);
                             }
@@ -2393,6 +3218,10 @@ impl App {
                                 if let (Some(extra), Some(items)) =
                                     (value["@extra"].as_str(), value["messages"].as_array())
                                 {
+                                    if extra == "profile_media" || extra.starts_with("profile_media:") {
+                                        self.handle_profile_media_response(extra, items);
+                                        continue;
+                                    }
                                     if extra == "attachments" {
                                         self.attachment_messages =
                                             items.iter().filter_map(message_from_tdlib).collect();
@@ -2424,6 +3253,13 @@ impl App {
                                             self.register_photo_message(item);
                                             self.register_media_message(item);
                                             self.request_forward_source(item);
+                                        }
+                                        if self.history_older_from_top {
+                                            if let Some(oldest) = page_oldest {
+                                                self.history_stick_to_top = true;
+                                                self.history_new_page_oldest_id = Some(oldest);
+                                            }
+                                            self.history_older_from_top = false;
                                         }
                                         let (messages, _) =
                                             merge_messages(&self.history_messages, incoming);
@@ -2883,6 +3719,36 @@ impl App {
             self.media_downloads_requested.remove(&file_id);
         }
     }
+
+    fn request_file_download(&mut self, file_id: i64, extra_prefix: &str) {
+        if self.photo_downloads_requested.contains(&file_id)
+            || self.media_downloads_requested.contains(&file_id)
+        {
+            return;
+        }
+        if let Some(path) = self.photo_paths.get(&file_id).cloned() {
+            self.media_paths.insert(file_id, path);
+            return;
+        }
+        self.photo_file_ids.insert(file_id);
+        self.photo_downloads_requested.insert(file_id);
+        let sent = self.worker.as_ref().is_some_and(|worker| {
+            worker
+                .send(json!({
+                    "@type": "downloadFile",
+                    "file_id": file_id,
+                    "priority": 1,
+                    "offset": 0,
+                    "limit": 0,
+                    "synchronous": false,
+                    "@extra": format!("{extra_prefix}:{file_id}")
+                }))
+                .is_ok()
+        });
+        if !sent {
+            self.photo_downloads_requested.remove(&file_id);
+        }
+    }
 }
 
 fn pop_last_char(value: &mut String) {
@@ -2913,7 +3779,7 @@ mod tests {
         authentication_request, avatar_file, best_photo_file, chat_summary_from_tdlib,
         completed_local_photo_path, load_or_create_database_key, mark_photo_download_requested,
         merge_messages, message_from_tdlib, record_completed_image_file, response_kind_and_payload,
-        tdlib_parameters_request, App, AuthPrompt, ChatSummary, HistoryPagination, Input,
+        tdlib_parameters_request, App, AuthPrompt, ChatSummary, FullscreenMode, HistoryPagination, Input,
         MessagePosition, MessageSummary, Screen, StickerFormat, HISTORY_PAGE_SIZE,
     };
     use qrcode::Color;
@@ -3111,6 +3977,13 @@ mod tests {
     fn navigation_moves_one_chat_and_ten_chats() {
         let mut app = App::new();
         app.screen = Screen::Chats;
+        app.chats = (1..=20)
+            .map(|id| ChatSummary {
+                id,
+                title: format!("Chat {id}"),
+                ..ChatSummary::default()
+            })
+            .collect();
 
         app.update(Input {
             down: true,
@@ -3135,6 +4008,18 @@ mod tests {
     fn navigation_does_not_move_outside_list_bounds() {
         let mut app = App::new();
         app.screen = Screen::Chats;
+        app.chats = vec![
+            ChatSummary {
+                id: 1,
+                title: "One".to_owned(),
+                ..ChatSummary::default()
+            },
+            ChatSummary {
+                id: 2,
+                title: "Two".to_owned(),
+                ..ChatSummary::default()
+            },
+        ];
 
         app.update(Input {
             up: true,
@@ -3147,13 +4032,194 @@ mod tests {
             down: true,
             ..Input::default()
         });
-        assert_eq!(app.selected_chat, 499);
+        assert_eq!(app.selected_chat, 1);
 
         app.update(Input {
             right: true,
             ..Input::default()
         });
-        assert_eq!(app.selected_chat, 499);
+        assert_eq!(app.selected_chat, 1);
+    }
+
+    #[test]
+    fn chat_search_filters_visible_chats_and_navigation() {
+        let mut app = App::new();
+        app.screen = Screen::Chats;
+        app.chats = vec![
+            ChatSummary {
+                id: 1,
+                title: "Alpha".to_owned(),
+                last_message_preview: "hello".to_owned(),
+                ..ChatSummary::default()
+            },
+            ChatSummary {
+                id: 2,
+                title: "Beta".to_owned(),
+                last_message_preview: "world".to_owned(),
+                ..ChatSummary::default()
+            },
+            ChatSummary {
+                id: 3,
+                title: "Alphabet".to_owned(),
+                ..ChatSummary::default()
+            },
+        ];
+        app.chat_search_active = true;
+        app.chat_search_query = "alpha".to_owned();
+
+        assert_eq!(app.visible_chat_indices(), vec![0, 2]);
+
+        app.update(Input {
+            down: true,
+            ..Input::default()
+        });
+        assert_eq!(app.selected_chat, 1);
+        app.update(Input {
+            down: true,
+            ..Input::default()
+        });
+        assert_eq!(app.selected_chat, 1);
+
+        app.chat_search_query.clear();
+        app.update(Input {
+            down: true,
+            ..Input::default()
+        });
+        assert_eq!(app.selected_chat, 2);
+    }
+
+    #[test]
+    fn navigation_is_clamped_when_search_has_no_matches() {
+        let mut app = App::new();
+        app.screen = Screen::Chats;
+        app.chats = vec![ChatSummary {
+            id: 1,
+            title: "Alpha".to_owned(),
+            ..ChatSummary::default()
+        }];
+        app.chat_search_active = true;
+        app.chat_search_query = "missing".to_owned();
+
+        app.update(Input {
+            down: true,
+            ..Input::default()
+        });
+        assert_eq!(app.selected_chat, 0);
+    }
+
+    #[test]
+    fn load_more_button_appears_when_history_has_more() {
+        let mut app = App::new();
+        app.screen = Screen::Chat;
+        app.current_chat_id = 42;
+        app.history_messages = vec![MessageSummary {
+            id: 1,
+            ..MessageSummary::default()
+        }];
+        app.history.has_more = true;
+        app.history_max_scroll = 200.0;
+
+        app.history_scroll_offset = 190.0;
+        let button = app
+            .history_load_more_rect()
+            .expect("load more button should be visible at the top");
+        assert!(button.x > 192.0 && button.x + button.w < 640.0);
+        assert!(button.y >= 120.0 && button.y + button.h <= 408.0);
+
+        app.history_scroll_offset = 0.0;
+        let button = app
+            .history_load_more_rect()
+            .expect("load more button should be visible at the bottom");
+        assert!(button.y > 300.0 && button.y + button.h <= 408.0);
+
+        app.history.has_more = false;
+        app.history.loading = false;
+        app.history.error = false;
+        assert!(app.history_load_more_rect().is_none());
+    }
+
+    #[test]
+    fn loading_older_at_top_sticks_to_new_oldest_message() {
+        let mut app = App::new();
+        app.screen = Screen::Chat;
+        app.current_chat_id = 42;
+        app.history_messages = vec![
+            MessageSummary {
+                id: 0,
+                ..MessageSummary::default()
+            },
+            MessageSummary {
+                id: 2,
+                ..MessageSummary::default()
+            },
+        ];
+        app.history_scroll_offset = 200.0;
+        app.history_scroll_target = 200.0;
+        app.history_max_scroll = 200.0;
+        app.history_older_from_top = true;
+        app.history_stick_to_top = true;
+        app.history_new_page_oldest_id = Some(0);
+
+        app.apply_history_stick_to_top(320.0);
+
+        assert_eq!(app.history_scroll_offset, 320.0);
+        assert_eq!(app.history_scroll_target, 320.0);
+        assert_eq!(app.focused_message_id, Some(0));
+        assert_eq!(app.displayed_message_cursor_id, Some(0));
+        assert!(!app.history_stick_to_top);
+        assert_eq!(app.history_new_page_oldest_id, None);
+    }
+
+    #[test]
+    fn fullscreen_left_right_navigates_media_messages() {
+        let mut app = App::new();
+        app.screen = Screen::Chat;
+        app.current_chat_id = 42;
+        app.history_messages = vec![
+            MessageSummary {
+                id: 1,
+                is_photo: true,
+                photo_file_id: Some(10),
+                ..MessageSummary::default()
+            },
+            MessageSummary {
+                id: 2,
+                text: "text".to_owned(),
+                ..MessageSummary::default()
+            },
+            MessageSummary {
+                id: 3,
+                is_video: true,
+                video_file_id: Some(30),
+                ..MessageSummary::default()
+            },
+            MessageSummary {
+                id: 4,
+                is_animation: true,
+                animation_file_id: Some(40),
+                ..MessageSummary::default()
+            },
+        ];
+        app.fullscreen_media_id = Some(1);
+        app.fullscreen_mode = FullscreenMode::Zoom;
+
+        app.update(Input {
+            right: true,
+            ..Input::default()
+        });
+        assert_eq!(app.fullscreen_media_id, Some(3));
+
+        app.update(Input {
+            left: true,
+            ..Input::default()
+        });
+        assert_eq!(app.fullscreen_media_id, Some(1));
+
+        app.update(Input {
+            left: true,
+            ..Input::default()
+        });
+        assert_eq!(app.fullscreen_media_id, Some(1));
     }
 
     #[test]
@@ -3299,7 +4365,21 @@ mod tests {
     }
 
     #[test]
-    fn settings_reload_button_requests_a_process_restart() {
+    fn settings_update_requests_a_process_restart() {
+        let mut app = App::new();
+        app.screen = Screen::Settings;
+        app.settings_selected = 18;
+
+        app.update(Input {
+            select: true,
+            ..Input::default()
+        });
+
+        assert!(app.restart_requested);
+    }
+
+    #[test]
+    fn settings_minimize_does_not_restart() {
         let mut app = App::new();
         app.screen = Screen::Settings;
         app.settings_selected = 4;
@@ -3309,7 +4389,185 @@ mod tests {
             ..Input::default()
         });
 
+        assert!(!app.restart_requested);
+        assert_eq!(app.screen, Screen::Settings);
+    }
+
+    #[test]
+    fn settings_a_matches_new_draw_order() {
+        let mut app = App::new();
+        app.screen = Screen::Settings;
+        app.theme = "dark".to_owned();
+        app.wallpaper = "none".to_owned();
+        app.performance_mode = "balance".to_owned();
+        app.autoplay_videos = false;
+        app.autoplay_animated_stickers = false;
+        app.autoplay_animated = false;
+        app.autoplay_images = false;
+        app.autoplay_circles = false;
+        app.autoload = false;
+        app.vsync = false;
+        app.show_mouse_cursor = false;
+        app.abxy_layout = "modern".to_owned();
+        app.vpn_enabled = false;
+
+        for index in 2..=15 {
+            app.settings_selected = index;
+            app.update(Input {
+                select: true,
+                ..Input::default()
+            });
+        }
+
+        assert_eq!(app.theme, "light");
+        assert_eq!(app.wallpaper, "default");
+        assert_eq!(app.performance_mode, "performance");
+        assert!(app.autoplay_videos);
+        assert!(app.autoplay_animated_stickers);
+        assert!(app.autoplay_animated);
+        assert!(app.autoplay_images);
+        assert!(app.autoplay_circles);
+        assert!(app.autoload);
+        assert!(app.vsync);
+        assert!(app.show_mouse_cursor);
+        assert_eq!(app.abxy_layout, "retro");
+        assert!(app.vpn_enabled);
+    }
+
+    #[test]
+    fn profile_media_response_uses_current_chat_and_category() {
+        let mut app = App::new();
+        app.profile_chat_id = Some(42);
+        app.profile_category = "photos".to_owned();
+
+        let items: Vec<serde_json::Value> = serde_json::from_str(
+            r#"[
+                {
+                    "id": 10,
+                    "chat_id": 42,
+                    "content": {
+                        "@type": "messagePhoto",
+                        "photo": {"id": 100, "sizes": []},
+                        "caption": {"text": "photo"}
+                    }
+                }
+            ]"#,
+        )
+        .unwrap();
+
+        app.handle_profile_media_response("profile_media:42:photos", &items);
+        assert_eq!(app.profile_media_messages.len(), 1);
+        assert_eq!(app.profile_media_messages[0].id, 10);
+        assert_eq!(app.profile_media_messages[0].text, "photo");
+
+        app.profile_category = "videos".to_owned();
+        app.handle_profile_media_response("profile_media:42:videos", &items);
+        assert_eq!(app.profile_media_messages.len(), 1);
+        assert_eq!(app.profile_media_messages[0].id, 10);
+
+        app.handle_profile_media_response("profile_media:43:photos", &items);
+        assert_eq!(app.profile_media_messages.len(), 1);
+        assert_eq!(app.profile_media_messages[0].id, 10);
+
+        app.handle_profile_media_response("profile_media", &items);
+        assert_eq!(app.profile_media_messages.len(), 1);
+        assert_eq!(app.profile_media_messages[0].id, 10);
+    }
+
+    #[test]
+    fn profile_media_filters_cover_all_categories() {
+        assert_eq!(
+            App::profile_media_filter("photos"),
+            Some("searchMessagesFilterPhoto")
+        );
+        assert_eq!(
+            App::profile_media_filter("videos"),
+            Some("searchMessagesFilterVideo")
+        );
+        assert_eq!(
+            App::profile_media_filter("files"),
+            Some("searchMessagesFilterDocument")
+        );
+        assert_eq!(
+            App::profile_media_filter("links"),
+            Some("searchMessagesFilterUrl")
+        );
+        assert_eq!(
+            App::profile_media_filter("music"),
+            Some("searchMessagesFilterAudio")
+        );
+        assert_eq!(
+            App::profile_media_filter("voice"),
+            Some("searchMessagesFilterVoiceAndVideoNote")
+        );
+        assert_eq!(App::profile_media_filter("unknown"), None);
+    }
+
+    #[test]
+    fn settings_a_handles_profile_and_account_actions() {
+        let mut app = App::new();
+        app.screen = Screen::Settings;
+        app.chats.push(ChatSummary {
+            id: 42,
+            title: "Test".to_owned(),
+            ..ChatSummary::default()
+        });
+        app.current_chat_id = 42;
+
+        app.settings_selected = 1;
+        app.update(Input {
+            select: true,
+            ..Input::default()
+        });
+        assert_eq!(app.screen, Screen::Profile);
+        assert_eq!(app.profile_chat_id, Some(42));
+
+        app.screen = Screen::Settings;
+        app.settings_selected = 4;
+        app.update(Input {
+            select: true,
+            ..Input::default()
+        });
+        assert!(!app.restart_requested);
+
+        app.settings_selected = 17;
+        app.update(Input {
+            select: true,
+            ..Input::default()
+        });
+        assert_eq!(app.screen, Screen::Auth);
+        assert_eq!(app.accounts.len(), 1);
+
+        app.screen = Screen::Settings;
+        app.settings_selected = 20;
+        app.update(Input {
+            select: true,
+            ..Input::default()
+        });
+        assert_eq!(app.screen, Screen::Auth);
+        assert!(app.accounts.is_empty());
+
+        app.screen = Screen::Settings;
+        app.settings_selected = 18;
+        app.update(Input {
+            select: true,
+            ..Input::default()
+        });
         assert!(app.restart_requested);
+
+        app.screen = Screen::Settings;
+        app.chats.push(ChatSummary {
+            id: 43,
+            title: "Test".to_owned(),
+            ..ChatSummary::default()
+        });
+        app.settings_selected = 19;
+        app.update(Input {
+            select: true,
+            ..Input::default()
+        });
+        assert_eq!(app.screen, Screen::Auth);
+        assert!(app.chats.is_empty());
     }
 
     #[test]

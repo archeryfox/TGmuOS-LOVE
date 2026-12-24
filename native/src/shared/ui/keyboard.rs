@@ -11,6 +11,7 @@ pub enum Key {
     Backspace,
     Space,
     NextLayout,
+    StickerPacks,
     Shift,
     Done,
 }
@@ -134,6 +135,7 @@ impl VirtualKeyboard {
             Key::Backspace,
             Key::Space,
             Key::NextLayout,
+            Key::StickerPacks,
             Key::Shift,
             Key::Done,
         ]);

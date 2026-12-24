@@ -70,6 +70,9 @@ fn run() -> Result<(), String> {
             }
         }
         app.update(input);
+        if app.quit_requested {
+            break Ok(());
+        }
         if app.restart_requested {
             let executable = std::env::current_exe().map_err(|error| error.to_string())?;
             let arguments = std::env::args_os().skip(1).collect::<Vec<_>>();
