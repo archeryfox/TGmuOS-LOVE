@@ -91,8 +91,8 @@ impl Sdl {
                 title.as_ptr(),
                 0x2fff0000_u32 as i32,
                 0x2fff0000_u32 as i32,
-                960,
-                720,
+                640,
+                480,
                 SDL_WINDOW_SHOWN | SDL_WINDOW_RESIZABLE,
             );
             if window.is_null() {
