@@ -81,6 +81,7 @@ the legacy mock entry point or local account/session data.
 | Tool | Description |
 | ---- | ----------- |
 | `monitor.sh` | **Крутой инструмент мониторинга** в реальном времени для Telegram клиента на Anbernic RG35XX SP. Показывает процессы (Telegram, LÖVE, sing-box), потребление памяти/CPU, состояние TDLib авторизации, последнии логи, сетевое соединение и прокси. Запуск: `./tools/monitor.sh` локально на устройстве или `ssh root@DEVICE "./tools/monitor.sh"` удалённо. Опции: `--once`, `--interval N`, `--follow`. |
+| `qr-share` | Rust-инструмент для QR-кода на framebuffer Anbernic/muOS: Wi-Fi, VPN-конфиг, текст и QR для паринга телефона. Сборка/запуск: `./tools/qr-share/build.sh` и `./tools/qr-share/run.sh`; подробности в `tools/qr-share/README.md`. |
 | `tgkill.sh` / `tgclose.sh` | Жёсткая остановка Telegram клиента и связанных процессов. |
 | `ssh_tgkill.sh` | Убить Telegram на удалённом устройстве по SSH. |
 
