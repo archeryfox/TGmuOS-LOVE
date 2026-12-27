@@ -301,8 +301,8 @@ fn draw_qr_block(fb: &mut Fb, m: &[bool], size: usize, ox: usize, oy: usize, sca
 
 
 /// Ждём нажатия любой кнопки с любого input-устройства (muOS-Keys, джойстик и т.п.),
-/// затем выходим, чтобы меню перерисовало экран и QR успели отсканировать.
-fn wait_for_key() {
+/// но не дольше `timeout`, затем выходим, чтобы меню перерисовало экран.
+fn wait_for_key(timeout: Duration) {
     let mut fds: Vec<(std::fs::File, std::os::unix::io::RawFd)> = Vec::new();
     if let Ok(rd) = std::fs::read_dir("/dev/input") {
         for e in rd.flatten() {
@@ -317,7 +317,7 @@ fn wait_for_key() {
         }
     }
     if fds.is_empty() {
-        std::thread::sleep(std::time::Duration::from_secs(30));
+        std::thread::sleep(timeout);
         return;
     }
     let mut buf = [0u8; 128];
@@ -325,6 +325,12 @@ fn wait_for_key() {
     const EV_SIZE: usize = 24;
     let started = std::time::Instant::now();
     loop {
+        let remaining = timeout.checked_sub(started.elapsed());
+        let remaining = match remaining {
+            Some(r) if r > Duration::ZERO => r,
+            _ => return,
+        };
+        let ms = remaining.as_millis().clamp(1, 1000) as i32;
         let mut pfds: Vec<libc::pollfd> = fds
             .iter()
             .map(|(_, fd)| libc::pollfd {
@@ -333,13 +339,13 @@ fn wait_for_key() {
                 revents: 0,
             })
             .collect();
-        let n = unsafe { libc::poll(pfds.as_mut_ptr(), pfds.len() as _, 1000) };
+        let n = unsafe { libc::poll(pfds.as_mut_ptr(), pfds.len() as _, ms) };
         if n > 0 {
             for (i, (_, fd)) in fds.iter().enumerate() {
                 if pfds[i].revents & libc::POLLIN == 0 {
                     continue;
                 }
-let r = unsafe { libc::read(*fd, buf.as_mut_ptr() as *mut libc::c_void, buf.len()) } as usize;
+                let r = unsafe { libc::read(*fd, buf.as_mut_ptr() as *mut libc::c_void, buf.len()) } as usize;
                 if r == 0 {
                     continue;
                 }
@@ -354,7 +360,7 @@ let r = unsafe { libc::read(*fd, buf.as_mut_ptr() as *mut libc::c_void, buf.len(
                 }
             }
         }
-        if started.elapsed() > std::time::Duration::from_secs(300) {
+        if started.elapsed() >= timeout {
             return;
         }
     }
@@ -564,7 +570,7 @@ fn pair_mode() {
         if paired.load(Ordering::SeqCst) {
             let st = status.lock().unwrap().clone();
             let _ = ui::draw_ui(&m, size, "ПАРИНГ", &st);
-            wait_for_key();
+            wait_for_key(Duration::from_secs(10));
             return;
         }
         thread::sleep(Duration::from_millis(200));
@@ -681,7 +687,7 @@ fn main() {
     let on_screen = ui::draw_ui(&m, size, &label, "Отсканируйте код телефоном").is_ok();
     if on_screen {
         println!("QR на экране ({}x{}, scale ok)", size, size);
-        wait_for_key();
+        wait_for_key(Duration::from_secs(10));
     } else {
         eprintln!("fb error: cannot open /dev/fb0 (fallback: сохраню PNG qr.png)");
         if let Err(e2) = draw_png(&m, size, "qr.png") {
